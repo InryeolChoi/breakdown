@@ -3,6 +3,7 @@ import importlib.util
 import io
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -116,6 +117,55 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(json.loads((self.state / "pending.json").read_text())["rollback_images"], PREVIOUS_IMAGES)
         with self.assertRaisesRegex(ValueError, "interrupted switch"):
             self.deploy()
+
+
+class RemoteRequestTest(unittest.TestCase):
+    def test_remote_request_must_match_host_approval(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            command = [
+                os.sys.executable, "-B", str(Path(deployment.__file__)),
+                "--project-dir", temporary, "--state-dir", temporary,
+                "--origin", "https://breakground.test",
+                "--expected-sha", CANDIDATE, "--expected-release-run", "10",
+            ]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("No release approved on the host", result.stderr)
+            deployment.atomic_json(state / "approval.json", {"release_run": 11, "sha": CANDIDATE})
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Remote request differs from the host approval", result.stderr)
+            deployment.atomic_json(state / "approval.json", {"release_run": 10, "sha": CANDIDATE})
+            deployment.atomic_json(state / "active.json", {"sha": CANDIDATE})
+            subprocess.run(command, check=True)
+
+    def test_workflow_dispatch_reports_ssm_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            aws = Path(temporary) / "aws"
+            aws.write_text("""#!/bin/sh
+case "$2" in
+  send-command)
+    test "$4" = Breakground-DeployApprovedRelease && test "$6" = 1 || exit 9
+    printf '00000000-0000-0000-0000-000000000001\n'
+    ;;
+  get-command-invocation) printf '%s\n' "$FIXTURE_STATUS" ;;
+  *) exit 10 ;;
+esac
+""")
+            aws.chmod(0o700)
+            env = {
+                **os.environ, "PATH": temporary + os.pathsep + os.environ["PATH"],
+                "SSM_MANAGED_NODE": "mi-0123456789abcdef0",
+                "RELEASE_SHA": CANDIDATE, "RELEASE_RUN": "10",
+                "AWS_ACCESS_KEY_ID": "fixture", "AWS_SECRET_ACCESS_KEY": "fixture",
+            }
+            command = ["bash", str(Path(__file__).with_name("request-lightsail-release.sh"))]
+            for status, code in (("Success", 0), ("Failed", 1)):
+                with self.subTest(status=status):
+                    result = subprocess.run(command, env={**env, "FIXTURE_STATUS": status},
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, code, result.stderr)
 
 
 if __name__ == "__main__":

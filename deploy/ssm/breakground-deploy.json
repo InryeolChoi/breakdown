@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Apply one host-approved Breakground release",
+  "parameters": {
+    "ReleaseSha": {
+      "type": "String",
+      "allowedPattern": "^[0-9a-f]{40}$",
+      "interpolationType": "ENV_VAR"
+    },
+    "ReleaseRun": {
+      "type": "String",
+      "allowedPattern": "^[1-9][0-9]*$",
+      "interpolationType": "ENV_VAR"
+    }
+  },
+  "mainSteps": [
+    {
+      "name": "deployApprovedRelease",
+      "action": "aws:runShellScript",
+      "inputs": {
+        "timeoutSeconds": "1260",
+        "runCommand": [
+          "set -eu",
+          ": \"${SSM_ReleaseSha:?Missing release SHA}\" \"${SSM_ReleaseRun:?Missing release run}\"",
+          "exec /usr/bin/systemd-run --wait --pipe --collect --uid=breakground-deploy --property=Type=exec --property=RuntimeMaxSec=20min --property=EnvironmentFile=/etc/breakground-release.env --property=StateDirectory=breakground-release --property=StateDirectoryMode=0700 /usr/bin/python3 /opt/breakground-deploy/deploy-approved-release.py --state-dir /var/lib/breakground-release --expected-sha \"$SSM_ReleaseSha\" --expected-release-run \"$SSM_ReleaseRun\""
+        ]
+      }
+    }
+  ]
+}

@@ -19,7 +19,7 @@ main push의 CI가 성공한 경우에만 해당 SHA를 체크아웃한다. Linu
 | 서버에서 Pull | Lightsail이 승인된 릴리스 세트만 outbound HTTPS로 조회한다. SSH 허용 IP를 바꾸지 않는다. 호스트에서 검증된 고정 명령이 Compose의 앱 이미지 두 개만 교체한다. | 기존 호스트에서 타이머와 잠금으로 시작할 수 있다. 레지스트리·전송·디스크 비용과 이미지 보존 범위는 확인한다. |
 | 제한된 원격 실행 | SSM 하이브리드 관리 노드와 전용 Run Command 문서 하나를 사용한다. 운영 승인 뒤 OIDC 역할을 정확한 저장소·환경과 문서·노드에 제한한다. SSM Agent와 노드 권한을 별도로 관리한다. | 고정 문서 실행·감사 추적이 가능하다. 하이브리드 노드에서 Run Command는 요청량 기반 비용이 발생할 수 있다. [AWS Hybrid Activations](https://docs.aws.amazon.com/systems-manager/latest/userguide/activations.html) |
 
-베타는 **승인 전에는 수동 배포를 유지**한다. 시험을 통과한 뒤 서버 Pull을 우선한다. GHCR에 새 이미지가 올라왔다는 사실만으로 배포하지 않는다. 서버는 운영자가 승인한 SHA·digest와 백업 ID를 읽고, 동일 SHA의 성공한 CI 및 릴리스 기록과 일치할 때만 진행하도록 설계한다. 기존 SSH 경계를 유지하며, 이 단계에서는 운영 서버용 스크립트나 자격 증명을 프로비저닝하지 않는다.
+베타는 **승인 전에는 수동 배포를 유지**한다. 승인된 작업은 GitHub에서 시작하고 Lightsail은 GHCR에서 이미지를 받아 교체한다. GHCR에 새 이미지가 올라왔다는 사실만으로 배포하지 않는다. 서버는 운영자가 승인한 SHA·digest와 백업 ID를 읽고, 동일 SHA의 성공한 CI 및 릴리스 기록과 일치할 때만 진행하도록 설계한다. 기존 SSH 경계를 유지하며, 이 단계에서는 운영 서버용 스크립트나 자격 증명을 프로비저닝하지 않는다.
 
 ## 승인된 시험 배포 한 번과 복구 훈련
 
@@ -50,7 +50,7 @@ bash scripts/rehearse-beta-recovery.sh FRONTEND BACKEND PREVIOUS_FRONTEND PREVIO
 
 - Docker Compose, Python 3.11 이상, PostgreSQL 17 아카이브를 읽을 수 있는 `pg_restore`, Git, GitHub CLI를 준비한다. `breakground-deploy` 계정이 신뢰된 Compose 체크아웃과 백업에 접근하고 로컬 Docker를 사용할 수 있게 한다. Docker 접근 권한을 운영자 권한으로 취급한다.
 - GitHub 조회에는 이 저장소의 Actions 읽기 권한을 사용한다. 비공개 GHCR 이미지 인증은 해당 계정의 Docker 설정에 별도로 준비한다. 자격 증명은 Git에 저장하지 않는다. Git 체크아웃의 fetch 인증이 필요한 경우 읽기 권한만 제공한다.
-- 로컬에서 검증한 스크립트를 `/opt/breakground-deploy/deploy-approved-release.py`에 설치한다. `/etc/breakground-release.env`에 `BREAKGROUND_PROJECT_DIR`, `BREAKGROUND_ORIGIN`과 필요 시 읽기 전용 GitHub 자격 증명을 설정한다. Compose 체크아웃의 운영 `.env`와 기존 프로젝트 이름을 유지한다. 테스트 전에는 타이머를 설치만 하고 활성화는 보류한다.
+- 로컬에서 검증한 스크립트를 `/opt/breakground-deploy/deploy-approved-release.py`에 설치한다. `/etc/breakground-release.env`에 `BREAKGROUND_PROJECT_DIR`, `BREAKGROUND_ORIGIN`과 필요 시 읽기 전용 GitHub 자격 증명을 설정한다. Compose 체크아웃의 운영 `.env`와 기존 프로젝트 이름을 유지한다. 로컬 수동 실행용 systemd 서비스도 함께 제공한다.
 - `/var/lib/breakground-release/active.json`에는 실제 동작 중이라고 확인한 `sha`와 `images.frontend`, `images.backend`를 저장한다. 첫 기준선은 운영 컨테이너와 같은 로컬 이미지 ID 또는 GHCR digest를 사용할 수 있다. 게시 기록의 이전 SHA는 실제 운영 기준선으로 사용하지 않는다.
 - 승인할 때는 동일 상태 디렉터리에 `approval.json`을 원자적으로 저장한다. 키는 `sha`, `release_run`, `backup_file`, `backup_sha256`, `window_starts_at`, `window_ends_at`이다. `backup_file`은 이전 24시간 이내의 실제 로컬 PostgreSQL custom-format 백업 절대 경로이며 `backup_sha256`에 그 파일의 SHA-256을 적는다. 두 시각은 오프셋을 포함한 ISO 8601로 쓰고, 종료는 다음 방 개장 전으로 잡는다.
 
@@ -58,4 +58,10 @@ bash scripts/rehearse-beta-recovery.sh FRONTEND BACKEND PREVIOUS_FRONTEND PREVIO
 
 후보 점검이 실패하면 로컬에 남아 있는 이전 이미지로 복구하고 `failed.json`에 실패한 SHA를 남긴다. 같은 SHA를 다시 승인하려면 원인을 보고 이 파일을 정리한다. 프로세스가 중단되었거나 복구도 실패했으면 `pending.json`이 남고 다음 실행은 중단한다. 운영자가 기록된 이전 이미지 ID와 현재 컨테이너를 확인하고 공유 잠금 아래 수동 복구한 후에만 상태 파일을 정리한다. 수동 Compose 작업도 같은 `deploy.lock`을 사용하고 현재 이미지 참조와 Flyway 설정을 명시한다. Docker가 이전 이미지들을 정리하기 전에 복구 가능 여부를 확인한다.
 
-승인된 시험 배포와 복구 훈련을 마치고 활성화 승인을 받은 뒤에만 `breakground-release.timer`를 켠다. 타이머는 승인 파일이 없거나 이미 적용한 SHA면 앱을 교체하지 않는다. 실제 매니페스트 조회와 레지스트리 인증, 운영 백업과 이미지 기준선, 배포·복구 결과는 첫 시험에서 확인한다.
+## GitHub에서 배포 시작
+
+운영 적용 승인 후 Lightsail을 서울 리전의 SSM 하이브리드 관리 노드로 등록한다. Agent 3.3.2746.0 이상이 필요하다. AWS 콘솔에서 노드가 온라인임을 확인한 다음 `deploy/ssm/breakground-deploy.json`을 `Breakground-DeployApprovedRelease` 이름의 Command 문서 버전 1로 등록한다. 문서는 SHA와 릴리스 실행 번호만 받아 서버에 설치된 고정 스크립트를 실행한다. 운영 SSH 허용 범위는 그대로 사용한다.
+
+GitHub 저장소의 `production` 환경에서 배포 브랜치를 `main`으로 제한하고 운영 승인 규칙을 설정한다. 환경 변수 `LIGHTSAIL_SSM_MANAGED_NODE`에는 등록 후 받은 `mi-…` ID를 넣는다. 배포 전용 IAM 사용자의 정책은 `deploy/ssm/deploy-user-policy.example.json`의 계정과 노드 ID를 채워 적용한다. `SendCommand`는 해당 문서와 노드에만 허용한다. 상태 조회인 `GetCommandInvocation`은 AWS가 리소스 제한을 지원하지 않으므로 서울 리전으로 제한한다. 실제 키는 `production` 환경의 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`에 입력한다.
+
+서버에 기준선·백업·승인 창을 준비한 뒤 `Deploy to Lightsail` 워크플로를 `main`에서 실행한다. 입력한 SHA와 릴리스 실행 번호가 서버 승인 파일과 다르면 명령은 실패한다. 처음에는 운영 변경 창에서 단 한 번 시험 배포하고 복구를 연습한다. GitHub Actions는 SSM 명령의 최종 상태를 확인하며 접수만으로 배포 성공을 표시하지 않는다. SSM 하이브리드 Run Command의 사용 요금은 등록에 앞서 확인한다.
