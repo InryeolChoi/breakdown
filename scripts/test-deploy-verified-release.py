@@ -14,9 +14,16 @@ from zipfile import ZipFile
 spec = importlib.util.spec_from_file_location("deploy_release", Path(__file__).with_name("deploy-verified-release.py"))
 deployment = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deployment)
+runner_spec = importlib.util.spec_from_file_location(
+    "prepare_release", Path(__file__).with_name("prepare-lightsail-release.py"),
+)
+runner = importlib.util.module_from_spec(runner_spec)
+runner_spec.loader.exec_module(runner)
 PREVIOUS = "a" * 40
 CANDIDATE = "b" * 40
 IMAGES = {service: f"{deployment.REGISTRY}-{service}@sha256:{'c' * 64}" for service in deployment.APPS}
+MANIFEST = {"ci_run": "12", "images": IMAGES, "sha": CANDIDATE}
+PAYLOAD = json.dumps(MANIFEST).encode()
 PREVIOUS_IMAGES = {service: f"sha256:{index * 64}" for service, index in zip(deployment.APPS, "12")}
 
 
@@ -33,19 +40,19 @@ class ReleaseTest(unittest.TestCase):
     def archive(self):
         archive = io.BytesIO()
         with ZipFile(archive, "w") as zipped:
-            zipped.writestr("release.json", json.dumps({"ci_run": "12", "images": IMAGES, "sha": CANDIDATE}))
+            zipped.writestr("release.json", PAYLOAD)
         return archive.getvalue()
 
     def test_exact_main_ci_and_immutable_images_are_accepted(self):
-        with patch.object(deployment, "api", side_effect=self.metadata(CANDIDATE)), \
-             patch.object(deployment, "run", return_value=self.archive()):
-            self.assertEqual(deployment.release("10"), (CANDIDATE, IMAGES))
+        with patch.object(runner, "api", side_effect=self.metadata(CANDIDATE)), \
+             patch.object(runner, "run", return_value=self.archive()):
+            self.assertEqual(runner.release("10"), MANIFEST)
 
     def test_ci_for_another_sha_cannot_authorize_release(self):
-        with patch.object(deployment, "api", side_effect=self.metadata(PREVIOUS)), \
-             patch.object(deployment, "run", return_value=self.archive()):
+        with patch.object(runner, "api", side_effect=self.metadata(PREVIOUS)), \
+             patch.object(runner, "run", return_value=self.archive()):
             with self.assertRaisesRegex(ValueError, "exact SHA"):
-                deployment.release("10")
+                runner.release("10")
 
     def test_schema_change_requires_manual_release(self):
         with patch.object(deployment, "run"), patch.object(deployment.subprocess, "run") as process:
@@ -62,11 +69,10 @@ class DeployTest(unittest.TestCase):
         self.current = {"sha": PREVIOUS, "images": PREVIOUS_IMAGES}
         deployment.atomic_json(self.state / "active.json", self.current)
         mocks = {
-            "release": (CANDIDATE, IMAGES),
             "check_changes": None,
             "check_backup": None,
             "fetch": b"[]",
-            "run": b"",
+            "run": CANDIDATE.encode(),
             "running_images": PREVIOUS_IMAGES,
             "container_ids": {"postgres": "1" * 64, "gateway": "2" * 64},
             "switch_images": None,
@@ -76,7 +82,8 @@ class DeployTest(unittest.TestCase):
         self.enterContext(patch.object(deployment, "image_id", side_effect=lambda ref: ref))
 
     def deploy(self):
-        deployment.deploy(self.state, self.state, "https://breakground.test", "10", self.state / "db.dump", self.current)
+        deployment.deploy(self.state, self.state, "https://breakground.test", CANDIDATE, IMAGES,
+                          self.state / "db.dump", self.current)
 
     def test_open_room_prevents_a_pull(self):
         self.fetch.return_value = b'[{"id":1}]'
@@ -84,6 +91,13 @@ class DeployTest(unittest.TestCase):
             self.deploy()
         self.run.assert_not_called()
         self.switch_images.assert_not_called()
+
+    def test_mismatched_image_revision_blocks_switch(self):
+        self.run.return_value = PREVIOUS.encode()
+        with self.assertRaisesRegex(ValueError, "revision does not match"):
+            self.deploy()
+        self.switch_images.assert_not_called()
+        self.assertFalse((self.state / "pending.json").exists())
 
     def test_healthy_candidate_updates_active_state(self):
         self.deploy()
@@ -132,14 +146,15 @@ class SshReleaseTest(unittest.TestCase):
             deployment.main()
 
     def test_valid_ssh_request_dispatches_release(self):
-        self.request(b"10\n")
+        self.request(PAYLOAD)
         self.deploy.assert_called_once_with(
-            self.state.resolve(), self.state, "https://breakground.test", "10", self.backup, {"sha": PREVIOUS},
+            self.state.resolve(), self.state, "https://breakground.test", CANDIDATE, IMAGES, self.backup, {"sha": PREVIOUS},
         )
 
     def test_invalid_ssh_input_never_contacts_docker(self):
-        for request in (b"", b"10", b"10;whoami\n", b"0\n", b"9" * 21 + b"\n"):
-            with self.subTest(request=request), self.assertRaisesRegex(ValueError, "Invalid release run ID"):
+        bad_image = {**MANIFEST, "images": {**IMAGES, "frontend": "ghcr.io/other/frontend:latest"}}
+        for request in (b"", b"10\n", b"[" + b" " * 64_000, json.dumps(bad_image).encode()):
+            with self.subTest(request=request[:50]), self.assertRaisesRegex(ValueError, "[Mm]anifest|image reference"):
                 self.request(request)
         self.run.assert_not_called()
         self.deploy.assert_not_called()
@@ -148,7 +163,7 @@ class SshReleaseTest(unittest.TestCase):
         with (self.state / "deploy.lock").open("a") as lock:
             deployment.fcntl.flock(lock, deployment.fcntl.LOCK_EX)
             with self.assertRaisesRegex(RuntimeError, "holds the lock"):
-                self.request(b"10\n")
+                self.request(PAYLOAD)
         self.deploy.assert_not_called()
 
 
@@ -163,15 +178,16 @@ args=" $* "
    "$args" == *" GlobalKnownHostsFile=/dev/null "* &&
    "$args" == *" breakground-deploy@host.example " ]]
 [[ -z "${LIGHTSAIL_SSH_KEY:-}" && -z "${LIGHTSAIL_KNOWN_HOSTS:-}" ]]
-read -r release
-[[ "$release" = 10 ]]
+cmp -s - "$MANIFEST_FIXTURE"
 exit 42
 """)
             ssh.chmod(0o700)
+            manifest = Path(temporary) / "release.json"
+            manifest.write_bytes(PAYLOAD)
             result = subprocess.run(
-                ["bash", str(Path(__file__).with_name("deploy-lightsail-ssh.sh"))],
+                ["bash", str(Path(__file__).with_name("deploy-lightsail-ssh.sh")), str(manifest)],
                 env={**os.environ, "PATH": temporary + os.pathsep + os.environ["PATH"],
-                     "LIGHTSAIL_HOST": "host.example", "RELEASE_RUN": "10",
+                     "LIGHTSAIL_HOST": "host.example", "MANIFEST_FIXTURE": str(manifest),
                      "LIGHTSAIL_SSH_KEY": "fixture", "LIGHTSAIL_KNOWN_HOSTS": "fixture"},
                 capture_output=True, text=True, timeout=5,
             )

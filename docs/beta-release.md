@@ -16,7 +16,9 @@ main push의 CI가 성공한 경우에만 해당 SHA를 체크아웃한다. Linu
 
 `main`의 CI → `Release images`에서 GHCR 게시 → `Deploy to Lightsail`에서 전용 계정으로 직접 SSH 접속 → 앱 이미지 교체 및 HTTPS 점검.
 
-배포 워크플로는 게시가 성공한 뒤 실행한다. Lightsail에는 릴리스 실행 번호만 전달한다. 서버는 GitHub 매니페스트를 읽고 같은 SHA의 성공한 main push CI와 두 이미지 digest를 확인한다. GitHub와 Lightsail에 한 번 설정하면 릴리스마다 승인 파일을 작성할 필요가 없다. GitHub의 배포 동시 실행 제한과 호스트의 공유 잠금이 교체 작업을 보호한다.
+배포 워크플로는 게시가 성공한 뒤 실행한다. 러너가 기본 `GITHUB_TOKEN`의 `actions: read`로 `release.json`을 읽고, 파일의 SHA와 같은 main push CI가 성공했는지 대조한다. 검증된 JSON만 기존 SSH 고정 명령의 표준 입력으로 전달한다. Lightsail은 루트 소유 설정에 따라 공개 Git 이력과 GHCR에 접근하며, Actions 아티팩트를 내려받는 PAT는 보관하지 않는다. GitHub의 배포 동시 실행 제한과 호스트의 공유 잠금이 교체 작업을 보호한다.
+
+CI 성공과 아티팩트 출처는 Actions를 신뢰한다. 배포 워크플로 또는 SSH 개인키가 탈취되면 서버가 제공받은 JSON의 CI 성공을 독립적으로 입증할 수 없다. 서버는 전달된 SHA가 공개 main에 속하고 현재 버전의 후속인지, 허용된 저장소의 두 이미지 digest가 고정됐는지, 각 이미지의 OCI revision이 SHA와 일치하는지 확인한다. 이미지 라벨은 CI 서명이나 게시 권한 탈취에 대한 방어가 아니다. 보호된 main, production 환경의 main 제한과 고정 SSH 명령이 배포 권한의 경계다.
 
 신선한 PostgreSQL 백업이 없거나 방이 열려 있으면 교체를 시작하지 않는다. 이 경우 조건을 해결한 뒤 배포 실행을 다시 실행한다. Flyway 경로, Spring 기본 설정, 운영 Compose, Caddy 또는 운영 SQL이 달라진 버전은 수동 경로로 배포한다. 자동 경로는 Flyway를 끄고 프런트·백엔드만 교체한다.
 
@@ -38,7 +40,7 @@ bash scripts/rehearse-beta-recovery.sh FRONTEND BACKEND PREVIOUS_FRONTEND PREVIO
 
 1. 전용 키 쌍을 발급하고 `breakground-deploy` 계정을 만든다. 기존 운영자 키와 접속 경로는 검증 중에 유지한다. [SSH 서버 설정 예시](../deploy/ssh/sshd_config.example)를 적용하고 `sshd -t`, `sshd -T -C user=breakground-deploy,host=localhost,addr=127.0.0.1`로 실제 설정을 점검한다. `PermitRootLogin no`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`를 확인한 뒤 재로드한다.
 2. 전용 공개키를 root 소유 `/etc/ssh/authorized_keys/breakground-deploy`에 `restrict` 옵션과 함께 설치한다. SSH는 이 계정을 고정 명령으로 연결하며 터미널·포워딩을 막는다. 계정을 `docker`나 관리자 그룹에 넣지 않는다. [sudoers 예시](../deploy/ssh/sudoers.example)를 설치하고 `visudo -cf`로 검사한다. 허용되는 sudo는 인수 없이 배포 프로그램을 실행하는 한 가지 명령이다.
-3. 검증한 `scripts/deploy-verified-release.py`를 root 소유, 배포 계정 쓰기 금지인 `/usr/local/libexec/breakground-deploy-release`에 실행 가능하게 설치한다. 배포 프로그램이 읽는 Compose 체크아웃, `.env`, 설정과 상태 디렉터리는 운영자만 변경할 수 있게 한다. root 배포 프로그램에는 Docker Compose, Python 3.11 이상, PostgreSQL 17 아카이브를 읽는 `pg_restore`, Git, 읽기 전용 GitHub CLI 인증과 필요 시 GHCR 읽기 인증을 준비한다.
+3. 검증한 `scripts/deploy-verified-release.py`를 root 소유, 배포 계정 쓰기 금지인 `/usr/local/libexec/breakground-deploy-release`에 실행 가능하게 설치한다. 배포 프로그램이 읽는 Compose 체크아웃, `.env`, 설정과 상태 디렉터리는 운영자만 변경할 수 있게 한다. root 배포 프로그램에는 Docker Compose, Python 3.11 이상, PostgreSQL 17 아카이브를 읽는 `pg_restore`, Git을 준비한다. 현재 공개 GHCR 이미지는 익명으로 내려받는다.
 4. root 소유 `/etc/breakground-release.json`에 `project_dir`, `origin`, `backup_file`을 기록한다. 프로젝트 경로는 현재 운영 Compose의 절대 경로이고 `origin`은 운영 HTTPS 주소다. `backup_file`에는 root나 신뢰된 백업 작업만 갱신할 수 있는 PostgreSQL custom-format 백업의 절대 경로를 지정한다. 프로그램은 24시간 이내에 생성된 백업인지 확인하고 `pg_restore --list`로 읽어 본다. 백업 작업은 완성된 파일만 해당 경로에 원자적으로 교체한다.
 5. root 소유 `/var/lib/breakground-release/active.json`에 현재 운영 컨테이너에서 확인한 `sha`와 `images.frontend`, `images.backend`를 기록한다. 두 이미지는 실제 실행과 같은 로컬 이미지 ID 또는 GHCR digest를 사용한다.
 6. GitHub 러너에서 TCP 22로 접속할 수 있는지 검증한다. 표준 호스티드 러너의 출발지 IP는 고정되어 있지 않으므로 Lightsail 방화벽 변경 범위는 운영 승인에 포함한다. [GitHub 호스티드 러너 IP 안내](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#ip-addresses)
@@ -50,6 +52,8 @@ bash scripts/rehearse-beta-recovery.sh FRONTEND BACKEND PREVIOUS_FRONTEND PREVIO
 - 자동 시작 스위치 `LIGHTSAIL_AUTO_DEPLOY`는 저장소 변수다. 첫 시험이 끝날 때까지 비워 둔다.
 
 ### 시험과 활성화
+
+기존 서버의 배포 실행 파일이 릴리스 번호를 받는 버전이면, 먼저 이 문서의 `deploy-verified-release.py`를 고정 명령 경로에 설치한다. SSH 설정과 키는 기존 값을 사용한다.
 
 채팅방이 닫힌 승인된 시간에 `main`에서 **Deploy to Lightsail**을 수동 실행해 성공한 **Release images** 실행 번호를 입력한다. Actions 로그, `active.json`, 실제 HTTPS·컨테이너 상태와 이전 이미지 복구 경로를 확인한다. 운영 시험과 복구 결과를 검토한 뒤 `LIGHTSAIL_AUTO_DEPLOY=true`로 바꾸면 다음 성공한 릴리스부터 자동 배포한다.
 
