@@ -112,11 +112,15 @@ def require_closed_rooms(origin):
     require(json.loads(fetch(origin, "/api/rooms")) == [], "A chat room is open or the room API is invalid")
 
 
-def window(approval):
+def window_is_open(approval):
     deadline = datetime.fromisoformat(approval["window_ends_at"])
     now = datetime.now(timezone.utc)
     begins = datetime.fromisoformat(approval["window_starts_at"])
-    require(begins <= now and deadline - now >= SWAP_BUDGET,
+    return begins <= now and deadline - now >= SWAP_BUDGET
+
+
+def window(approval):
+    require(window_is_open(approval),
             "Outside the approved deploy window or insufficient time for rollback")
 
 
@@ -213,40 +217,34 @@ def main():
     parser.add_argument("--project-dir", type=Path, default=os.environ.get("BREAKGROUND_PROJECT_DIR"))
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--origin", default=os.environ.get("BREAKGROUND_ORIGIN"))
-    parser.add_argument("--expected-sha")
-    parser.add_argument("--expected-release-run")
     args = parser.parse_args()
     require(args.project_dir is not None, "Set the production Compose project directory")
     require(args.origin and re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]+)?", args.origin),
             "Use a verified HTTPS origin")
-    requested = args.expected_sha is not None or args.expected_release_run is not None
-    if requested:
-        require(valid_sha(args.expected_sha) and valid_run(args.expected_release_run),
-                "A remote request needs both a valid SHA and release run")
     state = args.state_dir.resolve()
     with (state / "deploy.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            require(not requested, "Another deployment holds the lock")
             print("Deployment lock is held")
             return
         approval_path = state / "approval.json"
         if not approval_path.exists():
-            require(not requested, "No release approved on the host")
-            print("No release approved")
             return
         require(not (state / "pending.json").exists(), "An interrupted switch requires operator recovery")
         approval = json.loads(approval_path.read_text())
-        if requested:
-            require(approval["sha"] == args.expected_sha and str(approval["release_run"]) == args.expected_release_run,
-                    "Remote request differs from the host approval")
         current = json.loads((state / "active.json").read_text())
-        if current["sha"] != approval["sha"]:
-            require(not os.environ.get("DOCKER_HOST") and run(
-                "docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
-            ).startswith(b"unix://"), "Use the Lightsail host's local Docker socket")
-            deploy(args.project_dir.resolve(), state, args.origin, approval, current)
+        if current["sha"] == approval["sha"] or not window_is_open(approval):
+            return
+        rooms = json.loads(fetch(args.origin, "/api/rooms"))
+        require(isinstance(rooms, list), "Invalid room API response")
+        if rooms:
+            print("Deployment deferred while a chat room is open")
+            return
+        require(not os.environ.get("DOCKER_HOST") and run(
+            "docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
+        ).startswith(b"unix://"), "Use the Lightsail host's local Docker socket")
+        deploy(args.project_dir.resolve(), state, args.origin, approval, current)
 
 
 if __name__ == "__main__":

@@ -12,14 +12,11 @@ main push의 CI가 성공한 경우에만 해당 SHA를 체크아웃한다. Linu
 
 검증 작업은 읽기 전용 GitHub 토큰을 사용한다. 이미지 게시 작업에는 `packages: write`, 체크아웃에는 `contents: read`, 직전 릴리스 매니페스트 조회에는 `actions: read`를 사용한다. 외부 PR에서는 운영 비밀값이나 AWS 권한을 쓰지 않는다. 첫 GHCR 게시 후 패키지 공개 범위와 저장소 연결을 확인한다. 공개 이미지면 서버 pull에 레지스트리 비밀값이 필요 없다. 비공개이면 승인 후 운영 서버에 해당 패키지의 읽기 권한만 있는 자격 증명을 등록한다.
 
-## Lightsail 경로 선택
+## Lightsail 자동 배포 흐름
 
-| 방식 | 권한과 접속 | 비용과 운영 |
-| --- | --- | --- |
-| 서버에서 Pull | Lightsail이 승인된 릴리스 세트만 outbound HTTPS로 조회한다. SSH 허용 IP를 바꾸지 않는다. 호스트에서 검증된 고정 명령이 Compose의 앱 이미지 두 개만 교체한다. | 기존 호스트에서 타이머와 잠금으로 시작할 수 있다. 레지스트리·전송·디스크 비용과 이미지 보존 범위는 확인한다. |
-| 제한된 원격 실행 | SSM 하이브리드 관리 노드와 전용 Run Command 문서 하나를 사용한다. 운영 승인 뒤 OIDC 역할을 정확한 저장소·환경과 문서·노드에 제한한다. SSM Agent와 노드 권한을 별도로 관리한다. | 고정 문서 실행·감사 추적이 가능하다. 하이브리드 노드에서 Run Command는 요청량 기반 비용이 발생할 수 있다. [AWS Hybrid Activations](https://docs.aws.amazon.com/systems-manager/latest/userguide/activations.html) |
+GitHub Actions가 검증된 이미지와 릴리스 매니페스트를 게시한다. Lightsail의 systemd 타이머가 로컬 승인 파일이 가리키는 릴리스를 확인하고 배포 가능 시간에 앱 이미지 두 개만 교체한다. 서버에서 GitHub와 GHCR로 HTTPS 연결을 사용하므로 기존 SSH 허용 IP를 유지한다. GitHub에 AWS 배포 키나 운영 SSH 키를 등록할 필요가 없다.
 
-베타는 **승인 전에는 수동 배포를 유지**한다. 승인된 작업은 GitHub에서 시작하고 Lightsail은 GHCR에서 이미지를 받아 교체한다. GHCR에 새 이미지가 올라왔다는 사실만으로 배포하지 않는다. 서버는 운영자가 승인한 SHA·digest와 백업 ID를 읽고, 동일 SHA의 성공한 CI 및 릴리스 기록과 일치할 때만 진행하도록 설계한다. 기존 SSH 경계를 유지하며, 이 단계에서는 운영 서버용 스크립트나 자격 증명을 프로비저닝하지 않는다.
+베타는 승인된 운영 시험과 복구 연습이 끝날 때까지 수동 배포를 유지한다. 타이머 활성화 이후에도 운영자는 배포 대상 SHA·릴리스 실행 번호, 백업과 변경 창을 지정한다. 이미지 게시와 운영 배포 성공은 각각 기록한다.
 
 ## 승인된 시험 배포 한 번과 복구 훈련
 
@@ -58,10 +55,10 @@ bash scripts/rehearse-beta-recovery.sh FRONTEND BACKEND PREVIOUS_FRONTEND PREVIO
 
 후보 점검이 실패하면 로컬에 남아 있는 이전 이미지로 복구하고 `failed.json`에 실패한 SHA를 남긴다. 같은 SHA를 다시 승인하려면 원인을 보고 이 파일을 정리한다. 프로세스가 중단되었거나 복구도 실패했으면 `pending.json`이 남고 다음 실행은 중단한다. 운영자가 기록된 이전 이미지 ID와 현재 컨테이너를 확인하고 공유 잠금 아래 수동 복구한 후에만 상태 파일을 정리한다. 수동 Compose 작업도 같은 `deploy.lock`을 사용하고 현재 이미지 참조와 Flyway 설정을 명시한다. Docker가 이전 이미지들을 정리하기 전에 복구 가능 여부를 확인한다.
 
-## GitHub에서 배포 시작
+## Lightsail 타이머 설치와 활성화
 
-운영 적용 승인 후 Lightsail을 서울 리전의 SSM 하이브리드 관리 노드로 등록한다. Agent 3.3.2746.0 이상이 필요하다. AWS 콘솔에서 노드가 온라인임을 확인한 다음 `deploy/ssm/breakground-deploy.json`을 `Breakground-DeployApprovedRelease` 이름의 Command 문서 버전 1로 등록한다. 문서는 SHA와 릴리스 실행 번호만 받아 서버에 설치된 고정 스크립트를 실행한다. 운영 SSH 허용 범위는 그대로 사용한다.
-
-GitHub 저장소의 `production` 환경에서 배포 브랜치를 `main`으로 제한하고 운영 승인 규칙을 설정한다. 환경 변수 `LIGHTSAIL_SSM_MANAGED_NODE`에는 등록 후 받은 `mi-…` ID를 넣는다. 배포 전용 IAM 사용자의 정책은 `deploy/ssm/deploy-user-policy.example.json`의 계정과 노드 ID를 채워 적용한다. `SendCommand`는 해당 문서와 노드에만 허용한다. 상태 조회인 `GetCommandInvocation`은 AWS가 리소스 제한을 지원하지 않으므로 서울 리전으로 제한한다. 실제 키는 `production` 환경의 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`에 입력한다.
-
-서버에 기준선·백업·승인 창을 준비한 뒤 `Deploy to Lightsail` 워크플로를 `main`에서 실행한다. 입력한 SHA와 릴리스 실행 번호가 서버 승인 파일과 다르면 명령은 실패한다. 처음에는 운영 변경 창에서 단 한 번 시험 배포하고 복구를 연습한다. GitHub Actions는 SSM 명령의 최종 상태를 확인하며 접수만으로 배포 성공을 표시하지 않는다. SSM 하이브리드 Run Command의 사용 요금은 등록에 앞서 확인한다.
+1. 운영 적용 승인 후 검증한 SHA에서 `deploy/systemd/breakground-release.service`와 `deploy/systemd/breakground-release.timer`를 `/etc/systemd/system/`에 설치한다. 서비스 파일의 사용자·프로젝트 경로·상태 디렉터리와 읽기 권한을 확인한 뒤 `systemctl daemon-reload`를 실행한다.
+2. 최신 main의 성공한 Release images 실행 번호와 SHA를 확인하고, 호스트의 `approval.json`에 백업과 변경 창을 함께 기록한다.
+3. 첫 시험은 타이머를 끈 상태에서 `sudo systemctl start breakground-release.service`로 진행한다. `journalctl -u breakground-release.service`, `active.json` 및 실제 HTTPS·컨테이너 상태를 확인하고 복구 연습을 한다.
+4. 타이머 활성화 승인 후 `sudo systemctl enable --now breakground-release.timer`를 실행한다. 타이머는 1분마다 서비스를 시작한다. 승인 파일이 없거나 이미 배포한 SHA이거나 변경 창 밖이면 배포하지 않는다. 열린 방이 있으면 다음 검사까지 미룬다. 만료된 승인에는 새 변경 창을 기록한다. `systemctl list-timers breakground-release.timer`와 서비스 로그로 다음 검사와 결과를 확인한다.
+5. 자동 검사를 중단하려면 `sudo systemctl disable --now breakground-release.timer`를 실행한다. 진행 중인 서비스는 현재 작업을 마치도록 두고 로그와 공유 잠금을 확인한 뒤 수동 작업을 시작한다.

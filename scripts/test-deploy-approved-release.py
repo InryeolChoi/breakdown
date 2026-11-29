@@ -119,53 +119,64 @@ class DeployTest(unittest.TestCase):
             self.deploy()
 
 
-class RemoteRequestTest(unittest.TestCase):
-    def test_remote_request_must_match_host_approval(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            state = Path(temporary)
-            command = [
-                os.sys.executable, "-B", str(Path(deployment.__file__)),
-                "--project-dir", temporary, "--state-dir", temporary,
-                "--origin", "https://breakground.test",
-                "--expected-sha", CANDIDATE, "--expected-release-run", "10",
-            ]
-            result = subprocess.run(command, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("No release approved on the host", result.stderr)
-            deployment.atomic_json(state / "approval.json", {"release_run": 11, "sha": CANDIDATE})
-            result = subprocess.run(command, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("Remote request differs from the host approval", result.stderr)
-            deployment.atomic_json(state / "approval.json", {"release_run": 10, "sha": CANDIDATE})
-            deployment.atomic_json(state / "active.json", {"sha": CANDIDATE})
-            subprocess.run(command, check=True)
+class ScheduledPullTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.state = Path(temporary.name)
+        now = datetime.now(timezone.utc)
+        self.approval = {
+            "release_run": 10,
+            "sha": CANDIDATE,
+            "window_starts_at": (now - timedelta(minutes=5)).isoformat(),
+            "window_ends_at": (now + timedelta(minutes=10)).isoformat(),
+        }
+        deployment.atomic_json(self.state / "active.json", {"sha": PREVIOUS})
+        self.enterContext(patch.object(os.sys, "argv", [
+            "deploy-approved-release.py", "--project-dir", temporary.name,
+            "--state-dir", temporary.name, "--origin", "https://breakground.test",
+        ]))
+        self.enterContext(patch.dict(os.environ, {"DOCKER_HOST": ""}))
+        self.fetch = self.enterContext(patch.object(deployment, "fetch", return_value=b"[]"))
+        self.run = self.enterContext(patch.object(deployment, "run", return_value=b"unix:///var/run/docker.sock"))
+        self.deploy = self.enterContext(patch.object(deployment, "deploy"))
 
-    def test_workflow_dispatch_reports_ssm_failure(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            aws = Path(temporary) / "aws"
-            aws.write_text("""#!/bin/sh
-case "$2" in
-  send-command)
-    test "$4" = Breakground-DeployApprovedRelease && test "$6" = 1 || exit 9
-    printf '00000000-0000-0000-0000-000000000001\n'
-    ;;
-  get-command-invocation) printf '%s\n' "$FIXTURE_STATUS" ;;
-  *) exit 10 ;;
-esac
-""")
-            aws.chmod(0o700)
-            env = {
-                **os.environ, "PATH": temporary + os.pathsep + os.environ["PATH"],
-                "SSM_MANAGED_NODE": "mi-0123456789abcdef0",
-                "RELEASE_SHA": CANDIDATE, "RELEASE_RUN": "10",
-                "AWS_ACCESS_KEY_ID": "fixture", "AWS_SECRET_ACCESS_KEY": "fixture",
-            }
-            command = ["bash", str(Path(__file__).with_name("request-lightsail-release.sh"))]
-            for status, code in (("Success", 0), ("Failed", 1)):
-                with self.subTest(status=status):
-                    result = subprocess.run(command, env={**env, "FIXTURE_STATUS": status},
-                                            capture_output=True, text=True, timeout=5)
-                    self.assertEqual(result.returncode, code, result.stderr)
+    def approve(self):
+        deployment.atomic_json(self.state / "approval.json", self.approval)
+
+    def test_without_approval_does_not_contact_the_room_api_or_docker(self):
+        deployment.main()
+        self.fetch.assert_not_called()
+        self.run.assert_not_called()
+        self.deploy.assert_not_called()
+
+    def test_waits_for_the_window_then_dispatches_locally(self):
+        self.approve()
+        with patch.object(deployment, "window_is_open", return_value=False):
+            deployment.main()
+        self.fetch.assert_not_called()
+        self.run.assert_not_called()
+        self.deploy.assert_not_called()
+        deployment.main()
+        self.deploy.assert_called_once_with(
+            self.state.resolve(), self.state.resolve(), "https://breakground.test", self.approval, {"sha": PREVIOUS},
+        )
+
+    def test_open_room_defers_then_next_tick_can_deploy(self):
+        self.approve()
+        self.fetch.side_effect = [b'[{"id": 1}]', b'[]']
+        deployment.main()
+        self.run.assert_not_called()
+        self.deploy.assert_not_called()
+        deployment.main()
+        self.deploy.assert_called_once()
+
+    def test_applied_release_does_not_fetch_or_deploy_again(self):
+        self.approve()
+        deployment.atomic_json(self.state / "active.json", {"sha": CANDIDATE})
+        deployment.main()
+        self.fetch.assert_not_called()
+        self.deploy.assert_not_called()
 
 
 if __name__ == "__main__":
