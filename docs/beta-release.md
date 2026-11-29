@@ -41,3 +41,21 @@ bash scripts/rehearse-beta-recovery.sh FRONTEND BACKEND PREVIOUS_FRONTEND PREVIO
 별도 Compose 프로젝트, 루프백 포트와 자체 테스트 인증서를 사용한다. 포트가 사용 중이면 `REHEARSAL_HTTP_PORT`와 `REHEARSAL_HTTPS_PORT`를 지정한다. 테스트 DB를 별도 DB에 복원한 뒤 방과 Flyway 이력 수를 대조한다. 앱 이미지를 이전 이미지로 바꿔 두 컨테이너의 이미지 ID와 HTTPS 응답을 확인하고 PostgreSQL 컨테이너가 유지됐는지 확인한다. 생성한 테스트 프로젝트와 볼륨은 종료 시 정리된다.
 
 운영의 실제 TLS, 접근 제어, SSH 제한 및 승인된 시험 배포는 BG-01과 BG-06에서 별도로 기록한다. 로컬 리허설의 성공 여부를 운영 배포 승인으로 사용하지 않는다.
+
+## 승인된 릴리스 Pull 도구
+
+`scripts/deploy-approved-release.py`는 Lightsail 쪽에서 실행한다. Actions의 기존 Release images가 입력을 만들고 서버는 승인한 실행 하나만 조회한다. GitHub의 성공한 Release images 실행과 그 매니페스트가 가리키는 동일 SHA의 성공한 main push CI를 확인한다. Images 두 개는 GHCR digest로 받는다. 서버에 SSH로 들어오는 새 경로는 필요 없다.
+
+운영 시험 전 호스트에서 준비할 항목은 다음과 같다.
+
+- Docker Compose, Python 3.11 이상, PostgreSQL 17 아카이브를 읽을 수 있는 `pg_restore`, Git, GitHub CLI를 준비한다. `breakground-deploy` 계정이 신뢰된 Compose 체크아웃과 백업에 접근하고 로컬 Docker를 사용할 수 있게 한다. Docker 접근 권한을 운영자 권한으로 취급한다.
+- GitHub 조회에는 이 저장소의 Actions 읽기 권한을 사용한다. 비공개 GHCR 이미지 인증은 해당 계정의 Docker 설정에 별도로 준비한다. 자격 증명은 Git에 저장하지 않는다. Git 체크아웃의 fetch 인증이 필요한 경우 읽기 권한만 제공한다.
+- 로컬에서 검증한 스크립트를 `/opt/breakground-deploy/deploy-approved-release.py`에 설치한다. `/etc/breakground-release.env`에 `BREAKGROUND_PROJECT_DIR`, `BREAKGROUND_ORIGIN`과 필요 시 읽기 전용 GitHub 자격 증명을 설정한다. Compose 체크아웃의 운영 `.env`와 기존 프로젝트 이름을 유지한다. 테스트 전에는 타이머를 설치만 하고 활성화는 보류한다.
+- `/var/lib/breakground-release/active.json`에는 실제 동작 중이라고 확인한 `sha`와 `images.frontend`, `images.backend`를 저장한다. 첫 기준선은 운영 컨테이너와 같은 로컬 이미지 ID 또는 GHCR digest를 사용할 수 있다. 게시 기록의 이전 SHA는 실제 운영 기준선으로 사용하지 않는다.
+- 승인할 때는 동일 상태 디렉터리에 `approval.json`을 원자적으로 저장한다. 키는 `sha`, `release_run`, `backup_file`, `backup_sha256`, `window_starts_at`, `window_ends_at`이다. `backup_file`은 이전 24시간 이내의 실제 로컬 PostgreSQL custom-format 백업 절대 경로이며 `backup_sha256`에 그 파일의 SHA-256을 적는다. 두 시각은 오프셋을 포함한 ISO 8601로 쓰고, 종료는 다음 방 개장 전으로 잡는다.
+
+운영자의 승인 후 서비스만 한 번 실행하고 `journalctl -u breakground-release.service`로 확인한다. 승인 창이 3분 미만 남았거나 방 API에 열린 방이 있으면 교체를 거절한다. Flyway 경로, Spring 기본 설정, 운영 Compose, Caddy 설정 또는 운영 SQL이 달라진 SHA는 수동 경로로 보낸다. 앱 이미지 두 개만 교체하며 Flyway를 끈다. HTTPS 홈과 방 API, 앱 이미지 ID, PostgreSQL과 Caddy의 컨테이너 ID를 점검한다.
+
+후보 점검이 실패하면 로컬에 남아 있는 이전 이미지로 복구하고 `failed.json`에 실패한 SHA를 남긴다. 같은 SHA를 다시 승인하려면 원인을 보고 이 파일을 정리한다. 프로세스가 중단되었거나 복구도 실패했으면 `pending.json`이 남고 다음 실행은 중단한다. 운영자가 기록된 이전 이미지 ID와 현재 컨테이너를 확인하고 공유 잠금 아래 수동 복구한 후에만 상태 파일을 정리한다. 수동 Compose 작업도 같은 `deploy.lock`을 사용하고 현재 이미지 참조와 Flyway 설정을 명시한다. Docker가 이전 이미지들을 정리하기 전에 복구 가능 여부를 확인한다.
+
+승인된 시험 배포와 복구 훈련을 마치고 활성화 승인을 받은 뒤에만 `breakground-release.timer`를 켠다. 타이머는 승인 파일이 없거나 이미 적용한 SHA면 앱을 교체하지 않는다. 실제 매니페스트 조회와 레지스트리 인증, 운영 백업과 이미지 기준선, 배포·복구 결과는 첫 시험에서 확인한다.
