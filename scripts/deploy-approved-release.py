@@ -130,7 +130,7 @@ def atomic_json(path, payload):
 
 
 def compose(project, override):
-    return ("docker", "compose", "--project-directory", str(project), "-f",
+    return ("docker", "compose", "--project-directory", str(project), "--env-file", str(project / ".env"), "-f",
             str(project / "compose.production.yml"), "-f", str(override))
 
 
