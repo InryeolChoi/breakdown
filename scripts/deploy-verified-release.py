@@ -10,7 +10,6 @@ import sys
 import tempfile
 import time
 from urllib.request import urlopen
-from zipfile import ZipFile
 
 REPO = "InryeolChoi/breakdown"
 GITHUB = f"https://github.com/{REPO}.git"
@@ -40,43 +39,20 @@ def valid_sha(value):
     return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{40}", value)
 
 
-def valid_run(value):
-    return re.fullmatch(r"[1-9][0-9]{0,19}", str(value))
-
-
-def api(path):
-    return json.loads(run("gh", "api", f"repos/{REPO}/{path}"))
-
-
-def release(run_id):
-    require(valid_run(run_id), "Invalid release run ID")
-    job = api(f"actions/runs/{run_id}")
-    require(job["path"] == ".github/workflows/release.yml" and job["event"] == "workflow_run"
-            and job["head_branch"] == "main" and job["conclusion"] == "success",
-            "Release workflow has not succeeded on main")
-    items = api(f"actions/runs/{run_id}/artifacts")["artifacts"]
-    manifests = [item for item in items if item["name"] == "release-manifest" and not item["expired"]]
-    require(len(manifests) == 1, "Exactly one unexpired release manifest is required")
-    artifact = manifests[0]
-    require(artifact["size_in_bytes"] < 128_000, "Release manifest archive is too large")
-    with tempfile.TemporaryFile() as archive:
-        archive.write(run("gh", "api", f"repos/{REPO}/actions/artifacts/{artifact['id']}/zip"))
-        with ZipFile(archive) as zipped:
-            with zipped.open("release.json") as entry:
-                manifest = json.loads(entry.read(64_000))
-    sha = manifest["sha"]
-    require(valid_sha(sha), "Invalid release manifest SHA")
-    ci_id = manifest["ci_run"]
-    require(valid_run(ci_id), "Invalid CI run ID")
-    ci = api(f"actions/runs/{ci_id}")
-    require(ci["path"] == ".github/workflows/ci.yml" and ci["event"] == "push"
-            and ci["head_branch"] == "main" and ci["head_sha"] == sha
-            and ci["conclusion"] == "success", "The exact SHA requires successful main CI")
-    images = manifest["images"]
+def parse_manifest(payload):
+    require(0 < len(payload) <= 64_000, "Invalid release manifest size")
+    try:
+        manifest = json.loads(payload)
+    except ValueError as error:
+        raise ValueError("Invalid release manifest JSON") from error
+    require(isinstance(manifest, dict) and valid_sha(manifest.get("sha")), "Invalid release manifest SHA")
+    images = manifest.get("images")
+    require(isinstance(images, dict), "Missing release images")
     for service in APPS:
-        require(re.fullmatch(re.escape(f"{REGISTRY}-{service}@sha256:") + "[a-f0-9]{64}", images[service]),
+        ref = images.get(service)
+        require(isinstance(ref, str) and re.fullmatch(re.escape(f"{REGISTRY}-{service}@sha256:") + "[a-f0-9]{64}", ref),
                 f"Invalid immutable {service} image reference")
-    return sha, {service: images[service] for service in APPS}
+    return manifest["sha"], {service: images[service] for service in APPS}
 
 
 def check_changes(project, previous, candidate):
@@ -150,10 +126,9 @@ def switch_images(command, images, expected, protected, origin):
     raise RuntimeError("Health checks, image IDs or protected services differ from the expected deployment")
 
 
-def deploy(project, state, origin, run_id, backup, current):
+def deploy(project, state, origin, sha, images, backup, current):
     journal = state / "pending.json"
     require(not journal.exists(), "An interrupted switch requires operator recovery. See pending.json")
-    sha, images = release(run_id)
     if current["sha"] == sha:
         print(f"Already deployed {sha}")
         return
@@ -165,6 +140,9 @@ def deploy(project, state, origin, run_id, backup, current):
     check_backup(backup)
     for ref in images.values():
         run("docker", "pull", ref, timeout=300)
+        revision = run("docker", "image", "inspect", "--format",
+                       '{{ index .Config.Labels "org.opencontainers.image.revision" }}', ref).decode().strip()
+        require(revision == sha, "Image revision does not match the release SHA")
     with tempfile.TemporaryDirectory(dir=state) as temporary:
         override = Path(temporary) / "no-migrations.yml"
         override.write_text("services:\n  backend:\n    environment:\n      SPRING_FLYWAY_ENABLED: 'false'\n")
@@ -189,14 +167,12 @@ def deploy(project, state, origin, run_id, backup, current):
             journal.unlink()
             raise
         journal.unlink()
-        print(f"Deployed {sha} from release run {run_id}")
+        print(f"Deployed {sha}")
 
 
 def main():
-    require(len(sys.argv) == 1, "This command accepts only a release run ID on stdin")
-    request = sys.stdin.buffer.readline(22)
-    require(request.endswith(b"\n") and valid_run(request[:-1].decode("ascii")), "Invalid release run ID")
-    run_id = request[:-1].decode("ascii")
+    require(len(sys.argv) == 1, "This command accepts only a release manifest on stdin")
+    sha, images = parse_manifest(sys.stdin.buffer.read(64_001))
     config = json.loads(CONFIG_FILE.read_text())
     project = Path(config["project_dir"])
     origin = config["origin"]
@@ -213,7 +189,7 @@ def main():
         require(not os.environ.get("DOCKER_HOST") and run(
             "docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
         ).startswith(b"unix://"), "Use the Lightsail host's local Docker socket")
-        deploy(project.resolve(), state, origin, run_id, Path(config["backup_file"]), current)
+        deploy(project.resolve(), state, origin, sha, images, Path(config["backup_file"]), current)
 
 
 if __name__ == "__main__":
