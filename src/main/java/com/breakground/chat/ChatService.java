@@ -55,8 +55,8 @@ public class ChatService {
         if (text.indexOf('\0') >= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "메시지에 NUL 문자를 사용할 수 없습니다.");
         }
-        if (text.codePointCount(0, text.length()) > 140) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "메시지는 140자 이하여야 합니다.");
+        if (text.codePointCount(0, text.length()) > 60) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "메시지는 60자 이하여야 합니다.");
         }
         LocalDateTime expiresAt = now.plus(properties.reportableDuration());
         LocalDateTime roomClosesAt = room.currentClosingTime(now);

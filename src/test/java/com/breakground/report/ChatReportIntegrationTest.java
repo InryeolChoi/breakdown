@@ -139,13 +139,14 @@ class ChatReportIntegrationTest {
     @Test
     void contentIsValidatedAndWriterComesFromCookie() throws Exception {
         sendExpecting(" ", 400);
-        sendExpecting("가".repeat(141), 400);
+        sendExpecting("가".repeat(61), 400);
         mvc.perform(post("/rooms/{id}/messages", room.getId())
                         .cookie(cookie(author)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"\\u0000\"}"))
                 .andExpect(status().isBadRequest());
-        UUID messageId = send("😀".repeat(140));
-        assertEquals(140, messages.findById(messageId).orElseThrow().getContent().codePointCount(0, 280));
+        String boundary = "😀".repeat(60);
+        UUID messageId = send(boundary);
+        assertEquals(boundary, messages.findById(messageId).orElseThrow().getContent());
         report(messageId, reporter, 201);
         String body = mvc.perform(post("/rooms/{id}/messages", room.getId())
                         .cookie(cookie(author)).contentType(MediaType.APPLICATION_JSON)

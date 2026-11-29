@@ -7,7 +7,7 @@ test('a rejected chat message stays in the composer until a confirmed send', asy
   await page.route('**/api/anonymoususer', route => route.fulfill({
     json: {id: 1, nickname: '오리', status: 'ACTIVE'},
   }));
-  const content = '안녕' + '😀'.repeat(138);
+  const content = '안녕' + '😀'.repeat(58);
   const sent: string[] = [];
   let acknowledge: (() => void) | undefined;
   await page.routeWebSocket('**/ws/rooms/1', socket => {
@@ -30,14 +30,14 @@ test('a rejected chat message stays in the composer until a confirmed send', asy
   });
   await page.goto('/');
   await page.getByRole('button', {name: '채팅', exact: true}).click();
-  await page.getByRole('button', {name: '입장하기'}).click();
+  await page.getByRole('button', {name: '점심메뉴방 입장'}).click();
   const composer = page.getByRole('textbox', {name: '메시지'});
   await expect(composer).toBeEnabled();
   const emptyConversation = page.getByText('아직 대화가 없어요.');
   await expect(emptyConversation).toBeVisible();
   await composer.fill(content + '!');
   await composer.press('Enter');
-  await expect(page.getByText('메시지는 140자 이내로 입력해 주세요.')).toBeVisible();
+  await expect(page.getByText('메시지는 60자 이내로 입력해 주세요.')).toBeVisible();
   await expect(composer).toHaveValue(content + '!');
   expect(sent).toEqual([]);
   await composer.fill(content);
@@ -81,7 +81,7 @@ test('café is usable before choosing chat or a game', async ({page}) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   await page.getByRole('button', {name: '채팅', exact: true}).click();
   await expect(page.getByRole('heading', {name: '채팅방'})).toBeVisible();
-  await expect(page.getByRole('radio').first()).toBeVisible();
+  await expect(page.getByRole('list', {name: '지금 열린 방'}).getByRole('button').first()).toBeVisible();
   await page.getByRole('link', {name: 'breakground'}).click();
   await expect(page.getByRole('heading', {name: '잠깐 쉬어요.'})).toBeVisible();
   const game = page.getByRole('button', {name: '게임', exact: true});
@@ -98,6 +98,124 @@ test('café is usable before choosing chat or a game', async ({page}) => {
   await game.click();
   await mailPlane.click();
   await expect(page.getByRole('heading', {name: '메일비행기'})).toBeVisible();
+});
+
+test('a room sign opens bubbles and the cafe exit returns to the shelf', async ({page, isMobile}) => {
+  await page.route('**/api/rooms', route => route.fulfill({
+    json: [
+      {id: 1, name: '점심메뉴방', openAt: '10:00', closeAt: '11:30'},
+      {id: 2, name: '저녁메뉴방', openAt: '16:00', closeAt: '17:30'},
+    ],
+  }));
+  await page.route('**/api/anonymoususer', route => {
+    expect(route.request().postDataJSON()).toEqual({nickname: null});
+    return route.fulfill({json: {id: 1, nickname: '도란오리', status: 'ACTIVE'}});
+  });
+  let sendExamples: (() => void) | undefined;
+  await page.routeWebSocket('**/ws/rooms/2', socket => {
+    socket.onMessage(payload => {
+      const {content} = JSON.parse(String(payload));
+      socket.send(JSON.stringify({
+        id: content, roomId: 2, authorId: 1, nickname: '도란오리',
+        content, sentAt: '2026-11-29T11:00:00', expiresAt: '2026-11-29T11:40:00',
+      }));
+    });
+    sendExamples = () => {
+      for (const number of [1, 2, 3, 4]) {
+        socket.send(JSON.stringify({
+          id: `guest-message-${number}`, roomId: 2, authorId: 2, nickname: '다른오리',
+          content: `예시 ${number}`, sentAt: '2026-11-29T11:00:00', expiresAt: '2026-11-29T11:40:00',
+        }));
+      }
+    };
+  });
+
+  await page.goto('/');
+  await page.getByRole('button', {name: '채팅', exact: true}).click();
+  await expect(page.getByRole('list', {name: '지금 열린 방'}).getByRole('button')).toHaveCount(2);
+  await expect(page.getByRole('textbox', {name: /닉네임/})).toHaveCount(0);
+  const dinner = page.getByRole('button', {name: '저녁메뉴방 입장', exact: true});
+  await expect(dinner).toHaveAccessibleDescription(/퇴근하고 먹고 싶은 메뉴를 나눠요.*17:30까지/);
+  await dinner.click();
+  await expect(page.getByRole('heading', {name: '저녁메뉴방'})).toBeVisible();
+  await expect(page.getByText(/도란오리/)).toBeVisible();
+  const bubbles = page.getByRole('log', {name: '지금 떠 있는 대화'});
+  await expect(bubbles).toBeVisible();
+  sendExamples?.();
+  await expect(bubbles.locator('article:not([data-popped]):visible')).toHaveCount(isMobile ? 2 : 3);
+  await expect(bubbles).not.toContainText('다른오리');
+  await expect(page.getByRole('button', {name: '대화 보기'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: '카페로 돌아가기'})).toHaveCount(0);
+  const composer = page.getByRole('textbox', {name: '메시지', exact: true});
+  const send = page.getByRole('button', {name: '보내기', exact: true});
+  await composer.fill('😀'.repeat(61));
+  await expect(send).toBeDisabled();
+  await composer.fill('😀'.repeat(60));
+  await expect(send).toBeEnabled();
+  for (const content of ['첫 번째 인사', '두 번째 인사', '세 번째 인사']) {
+    await composer.fill(content);
+    await send.click();
+    await expect(bubbles.getByText(content, {exact: true})).toBeVisible();
+  }
+  await expect(bubbles.getByText('첫 번째 인사', {exact: true})).toBeVisible({timeout: 2000});
+  await expect(bubbles.getByText('두 번째 인사', {exact: true})).toBeVisible();
+  await expect(bubbles.getByText('예시 4', {exact: true})).toBeVisible();
+
+
+  await page.getByRole('link', {name: 'breakground', exact: true}).click();
+  await expect(page.getByRole('heading', {name: '잠깐 쉬어요.'})).toBeVisible();
+  await expect(page.getByRole('button', {name: '채팅', exact: true})).toBeFocused();
+});
+
+test('both bubbles pop on contact while a distant bubble stays visible', async ({page}) => {
+  await page.setViewportSize({width: 360, height: 620});
+  await page.route('**/api/rooms', route => route.fulfill({
+    json: [{id: 1, name: '점심메뉴방', openAt: '10:00', closeAt: '11:30'}],
+  }));
+  await page.route('**/api/anonymoususer', route => route.fulfill({
+    json: {id: 1, nickname: '도란오리', status: 'ACTIVE'},
+  }));
+  let guests: (() => void) | undefined;
+  await page.routeWebSocket('**/ws/rooms/1', socket => {
+    function deliver(id: string, authorId: number, content: string) {
+      socket.send(JSON.stringify({
+        id, roomId: 1, authorId, nickname: '도란오리', content,
+        sentAt: '2026-11-29T11:00:00', expiresAt: '2026-11-29T11:40:00',
+      }));
+    }
+    guests = () => {
+      deliver('guest-2', 2, '아래에서 천천히 떠오르는 투명한 방울');
+      deliver('guest-0', 2, '위쪽 방울');
+    };
+    socket.onMessage(payload => deliver('own', 1, JSON.parse(String(payload)).content));
+  });
+
+  await Promise.all([page.waitForResponse('**/api/rooms'), page.goto('/')]);
+  await page.getByRole('button', {name: '채팅', exact: true}).click();
+  await page.getByRole('button', {name: '점심메뉴방 입장'}).click();
+  const composer = page.getByRole('textbox', {name: '메시지', exact: true});
+  await expect(composer).toBeEnabled();
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  await page.evaluate(() => { Math.random = () => .5; });
+  guests?.();
+  const field = page.getByRole('log', {name: '지금 떠 있는 대화'});
+  await expect(field.getByText('아래에서 천천히 떠오르는 투명한 방울')).toBeVisible();
+  await composer.fill('입력창에서 부풀어 올라온 투명한 방울');
+  await composer.press('Enter');
+
+  const popped = field.locator('article.bubble-burst');
+  await expect(popped).toHaveCount(2, {timeout: 8000});
+  await expect(popped).toContainText(['아래에서 천천히 떠오르는 투명한 방울', '입력창에서 부풀어 올라온 투명한 방울']);
+  await expect(field.getByText('위쪽 방울')).toBeVisible();
+  await expect(field.getByText('아래에서 천천히 떠오르는 투명한 방울')).toBeHidden();
+  await expect(field.getByText('입력창에서 부풀어 올라온 투명한 방울')).toBeHidden();
+  const distantBubble = field.getByRole('article').filter({hasText: '위쪽 방울'});
+  const readTop = () => distantBubble.evaluate(node => node.getBoundingClientRect().top);
+  const initialTop = await readTop();
+  await expect.poll(readTop).toBeLessThan(initialTop - 5);
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await expect(field.getByText('아래에서 천천히 떠오르는 투명한 방울')).toBeHidden();
+  await expect(field.getByText('위쪽 방울')).toBeVisible();
 });
 
 test('the shelf remains usable when room loading fails or returns no rooms', async ({page}) => {
@@ -143,15 +261,17 @@ test('a failed report stays readable and preserves the reason for retry', async 
     await Promise.all([page.goto('/minimal'), sender.goto('/minimal')]);
     await Promise.all([page, sender].map(async participant => {
       await participant.getByRole('button', {name: '채팅', exact: true}).click();
-      await participant.getByRole('radio').first().check();
-      await participant.getByRole('button', {name: '입장하기'}).click();
+      await participant.getByRole('list', {name: '지금 열린 방'}).getByRole('button').first().click();
       await expect(participant.getByRole('textbox', {name: '메시지', exact: true})).toBeEnabled();
     }));
     const message = '베타 신고 검증 메시지';
     await sender.getByRole('textbox', {name: '메시지', exact: true}).fill(message);
     await sender.getByRole('button', {name: '보내기', exact: true}).click();
-    const article = page.getByRole('article').filter({hasText: message});
-    await article.getByRole('button', {name: '신고', exact: true}).click();
+    await expect(page.getByRole('log', {name: '지금 떠 있는 대화'}).getByText(message)).toBeVisible();
+    await expect(sender.getByRole('log', {name: '지금 떠 있는 대화'}).getByText('나', {exact: true})).toBeVisible();
+    const article = page.getByRole('log', {name: '지금 떠 있는 대화'})
+      .getByRole('article').filter({hasText: message});
+    await article.getByRole('button', {name: '메시지 신고', exact: true}).click();
     const report = page.getByRole('dialog', {name: '이 메시지로 신고할까요?'});
     const reason = report.getByRole('textbox', {name: '신고 사유'});
     const submit = report.getByRole('button', {name: '신고하기'});
