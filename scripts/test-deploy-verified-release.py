@@ -1,17 +1,17 @@
 """Exercise the release guards and the image-switch transaction without remote writes."""
 import importlib.util
 import io
-from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
-spec = importlib.util.spec_from_file_location("deploy_release", Path(__file__).with_name("deploy-approved-release.py"))
+spec = importlib.util.spec_from_file_location("deploy_release", Path(__file__).with_name("deploy-verified-release.py"))
 deployment = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deployment)
 PREVIOUS = "a" * 40
@@ -39,13 +39,13 @@ class ReleaseTest(unittest.TestCase):
     def test_exact_main_ci_and_immutable_images_are_accepted(self):
         with patch.object(deployment, "api", side_effect=self.metadata(CANDIDATE)), \
              patch.object(deployment, "run", return_value=self.archive()):
-            self.assertEqual(deployment.release({"release_run": 10, "sha": CANDIDATE}), (CANDIDATE, IMAGES))
+            self.assertEqual(deployment.release("10"), (CANDIDATE, IMAGES))
 
     def test_ci_for_another_sha_cannot_authorize_release(self):
         with patch.object(deployment, "api", side_effect=self.metadata(PREVIOUS)), \
              patch.object(deployment, "run", return_value=self.archive()):
             with self.assertRaisesRegex(ValueError, "exact SHA"):
-                deployment.release({"release_run": 10, "sha": CANDIDATE})
+                deployment.release("10")
 
     def test_schema_change_requires_manual_release(self):
         with patch.object(deployment, "run"), patch.object(deployment.subprocess, "run") as process:
@@ -54,13 +54,6 @@ class ReleaseTest(unittest.TestCase):
                 deployment.check_changes(Path("/unused"), PREVIOUS, CANDIDATE)
             self.assertIn("src/main/resources/db", process.call_args.args[0])
 
-    def test_approved_window_requires_rollback_time(self):
-        now = datetime.now(timezone.utc)
-        with self.assertRaisesRegex(ValueError, "approved deploy window"):
-            deployment.window({"window_starts_at": (now - timedelta(minutes=1)).isoformat(),
-                               "window_ends_at": (now + timedelta(minutes=2)).isoformat()})
-
-
 class DeployTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -68,12 +61,10 @@ class DeployTest(unittest.TestCase):
         self.state = Path(tmp.name)
         self.current = {"sha": PREVIOUS, "images": PREVIOUS_IMAGES}
         deployment.atomic_json(self.state / "active.json", self.current)
-        self.approval = {"release_run": 10, "sha": CANDIDATE}
         mocks = {
             "release": (CANDIDATE, IMAGES),
             "check_changes": None,
             "check_backup": None,
-            "window": None,
             "fetch": b"[]",
             "run": b"",
             "running_images": PREVIOUS_IMAGES,
@@ -85,7 +76,7 @@ class DeployTest(unittest.TestCase):
         self.enterContext(patch.object(deployment, "image_id", side_effect=lambda ref: ref))
 
     def deploy(self):
-        deployment.deploy(self.state, self.state, "https://breakground.test", self.approval, self.current)
+        deployment.deploy(self.state, self.state, "https://breakground.test", "10", self.state / "db.dump", self.current)
 
     def test_open_room_prevents_a_pull(self):
         self.fetch.return_value = b'[{"id":1}]'
@@ -119,64 +110,72 @@ class DeployTest(unittest.TestCase):
             self.deploy()
 
 
-class ScheduledPullTest(unittest.TestCase):
+class SshReleaseTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.state = Path(temporary.name)
-        now = datetime.now(timezone.utc)
-        self.approval = {
-            "release_run": 10,
-            "sha": CANDIDATE,
-            "window_starts_at": (now - timedelta(minutes=5)).isoformat(),
-            "window_ends_at": (now + timedelta(minutes=10)).isoformat(),
-        }
+        config = self.state / "config.json"
+        self.backup = self.state / "db.dump"
+        deployment.atomic_json(config, {"project_dir": str(self.state), "origin": "https://breakground.test",
+                                        "backup_file": str(self.backup)})
         deployment.atomic_json(self.state / "active.json", {"sha": PREVIOUS})
-        self.enterContext(patch.object(os.sys, "argv", [
-            "deploy-approved-release.py", "--project-dir", temporary.name,
-            "--state-dir", temporary.name, "--origin", "https://breakground.test",
-        ]))
+        self.enterContext(patch.object(deployment, "CONFIG_FILE", config))
+        self.enterContext(patch.object(deployment, "STATE_DIR", self.state))
+        self.enterContext(patch.object(os.sys, "argv", ["deploy-verified-release.py"]))
         self.enterContext(patch.dict(os.environ, {"DOCKER_HOST": ""}))
-        self.fetch = self.enterContext(patch.object(deployment, "fetch", return_value=b"[]"))
         self.run = self.enterContext(patch.object(deployment, "run", return_value=b"unix:///var/run/docker.sock"))
         self.deploy = self.enterContext(patch.object(deployment, "deploy"))
 
-    def approve(self):
-        deployment.atomic_json(self.state / "approval.json", self.approval)
-
-    def test_without_approval_does_not_contact_the_room_api_or_docker(self):
-        deployment.main()
-        self.fetch.assert_not_called()
-        self.run.assert_not_called()
-        self.deploy.assert_not_called()
-
-    def test_waits_for_the_window_then_dispatches_locally(self):
-        self.approve()
-        with patch.object(deployment, "window_is_open", return_value=False):
+    def request(self, value):
+        with patch.object(os.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(value))):
             deployment.main()
-        self.fetch.assert_not_called()
-        self.run.assert_not_called()
-        self.deploy.assert_not_called()
-        deployment.main()
+
+    def test_valid_ssh_request_dispatches_release(self):
+        self.request(b"10\n")
         self.deploy.assert_called_once_with(
-            self.state.resolve(), self.state.resolve(), "https://breakground.test", self.approval, {"sha": PREVIOUS},
+            self.state.resolve(), self.state, "https://breakground.test", "10", self.backup, {"sha": PREVIOUS},
         )
 
-    def test_open_room_defers_then_next_tick_can_deploy(self):
-        self.approve()
-        self.fetch.side_effect = [b'[{"id": 1}]', b'[]']
-        deployment.main()
+    def test_invalid_ssh_input_never_contacts_docker(self):
+        for request in (b"", b"10", b"10;whoami\n", b"0\n", b"9" * 21 + b"\n"):
+            with self.subTest(request=request), self.assertRaisesRegex(ValueError, "Invalid release run ID"):
+                self.request(request)
         self.run.assert_not_called()
         self.deploy.assert_not_called()
-        deployment.main()
-        self.deploy.assert_called_once()
 
-    def test_applied_release_does_not_fetch_or_deploy_again(self):
-        self.approve()
-        deployment.atomic_json(self.state / "active.json", {"sha": CANDIDATE})
-        deployment.main()
-        self.fetch.assert_not_called()
+    def test_shared_lock_rejects_overlapping_deployment(self):
+        with (self.state / "deploy.lock").open("a") as lock:
+            deployment.fcntl.flock(lock, deployment.fcntl.LOCK_EX)
+            with self.assertRaisesRegex(RuntimeError, "holds the lock"):
+                self.request(b"10\n")
         self.deploy.assert_not_called()
+
+
+class SshClientTest(unittest.TestCase):
+    def test_ssh_pins_host_key_and_propagates_remote_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            ssh = Path(temporary) / "ssh"
+            ssh.write_text("""#!/bin/bash
+set -eu
+args=" $* "
+[[ "$args" == *" StrictHostKeyChecking=yes "* &&
+   "$args" == *" GlobalKnownHostsFile=/dev/null "* &&
+   "$args" == *" breakground-deploy@host.example " ]]
+[[ -z "${LIGHTSAIL_SSH_KEY:-}" && -z "${LIGHTSAIL_KNOWN_HOSTS:-}" ]]
+read -r release
+[[ "$release" = 10 ]]
+exit 42
+""")
+            ssh.chmod(0o700)
+            result = subprocess.run(
+                ["bash", str(Path(__file__).with_name("deploy-lightsail-ssh.sh"))],
+                env={**os.environ, "PATH": temporary + os.pathsep + os.environ["PATH"],
+                     "LIGHTSAIL_HOST": "host.example", "RELEASE_RUN": "10",
+                     "LIGHTSAIL_SSH_KEY": "fixture", "LIGHTSAIL_KNOWN_HOSTS": "fixture"},
+                capture_output=True, text=True, timeout=5,
+            )
+            self.assertEqual(result.returncode, 42, result.stderr)
 
 
 if __name__ == "__main__":

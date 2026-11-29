@@ -1,0 +1,13 @@
+# Apply through the host's sshd configuration, then confirm effective settings with sshd -T.
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+
+# Keep this Match block at the end of sshd_config.
+Match User breakground-deploy
+    AuthenticationMethods publickey
+    AuthorizedKeysFile /etc/ssh/authorized_keys/breakground-deploy
+    DisableForwarding yes
+    PermitTTY no
+    PermitUserRC no
+    ForceCommand /usr/bin/sudo -n /usr/local/libexec/breakground-deploy-release

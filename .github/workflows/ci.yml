@@ -41,8 +41,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Check automatic deployment guards and rollback
         run: |
-          systemd-analyze verify deploy/systemd/breakground-release.service deploy/systemd/breakground-release.timer
-          python3 -B scripts/test-deploy-approved-release.py
+          bash -n scripts/deploy-lightsail-ssh.sh
+          python3 -B scripts/test-deploy-verified-release.py
       - name: Run all Spring tests against PostgreSQL
         run: ./gradlew --no-daemon test --rerun-tasks
       - name: Install frontend dependencies

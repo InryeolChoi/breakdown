@@ -1,14 +1,12 @@
-#!/usr/bin/env python3
-"""Reconcile an operator-approved GHCR release on the Compose host."""
-import argparse
+#!/usr/bin/python3 -I
+"""Apply a verified GitHub release on the Lightsail Compose host."""
 import fcntl
-import hashlib
 import json
 import os
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.request import urlopen
@@ -25,7 +23,8 @@ MANUAL_PATHS = (
     ":(glob)src/main/resources/application*.properties",
     "compose.production.yml", "deploy/Caddyfile", ":(glob)deploy/**/*.sql",
 )
-SWAP_BUDGET = timedelta(minutes=3)
+CONFIG_FILE = Path("/etc/breakground-release.json")
+STATE_DIR = Path("/var/lib/breakground-release")
 
 
 def run(*args, env=None, timeout=60):
@@ -42,15 +41,14 @@ def valid_sha(value):
 
 
 def valid_run(value):
-    return re.fullmatch(r"[1-9][0-9]*", str(value))
+    return re.fullmatch(r"[1-9][0-9]{0,19}", str(value))
 
 
 def api(path):
     return json.loads(run("gh", "api", f"repos/{REPO}/{path}"))
 
 
-def release(approval):
-    run_id = approval["release_run"]
+def release(run_id):
     require(valid_run(run_id), "Invalid release run ID")
     job = api(f"actions/runs/{run_id}")
     require(job["path"] == ".github/workflows/release.yml" and job["event"] == "workflow_run"
@@ -67,7 +65,7 @@ def release(approval):
             with zipped.open("release.json") as entry:
                 manifest = json.loads(entry.read(64_000))
     sha = manifest["sha"]
-    require(valid_sha(sha) and sha == approval["sha"], "Manifest SHA does not match approval")
+    require(valid_sha(sha), "Invalid release manifest SHA")
     ci_id = manifest["ci_run"]
     require(valid_run(ci_id), "Invalid CI run ID")
     ci = api(f"actions/runs/{ci_id}")
@@ -91,14 +89,10 @@ def check_changes(project, previous, candidate):
     require(result.returncode == 0, "DB, Compose or deploy configuration changed. Use the manual release procedure")
 
 
-def check_backup(approval):
-    backup = Path(approval["backup_file"])
+def check_backup(backup):
     require(backup.is_absolute() and backup.is_file(), "An existing absolute backup_file is required")
     age = time.time() - backup.stat().st_mtime
     require(0 <= age <= 24 * 3600, "A backup created within the last 24 hours is required")
-    with backup.open("rb") as file:
-        require(hashlib.file_digest(file, "sha256").hexdigest() == approval["backup_sha256"],
-                "Backup digest differs from the approved backup")
     run("pg_restore", "--list", str(backup))
 
 
@@ -110,18 +104,6 @@ def fetch(origin, path):
 
 def require_closed_rooms(origin):
     require(json.loads(fetch(origin, "/api/rooms")) == [], "A chat room is open or the room API is invalid")
-
-
-def window_is_open(approval):
-    deadline = datetime.fromisoformat(approval["window_ends_at"])
-    now = datetime.now(timezone.utc)
-    begins = datetime.fromisoformat(approval["window_starts_at"])
-    return begins <= now and deadline - now >= SWAP_BUDGET
-
-
-def window(approval):
-    require(window_is_open(approval),
-            "Outside the approved deploy window or insufficient time for rollback")
 
 
 def atomic_json(path, payload):
@@ -168,10 +150,10 @@ def switch_images(command, images, expected, protected, origin):
     raise RuntimeError("Health checks, image IDs or protected services differ from the expected deployment")
 
 
-def deploy(project, state, origin, approval, current):
+def deploy(project, state, origin, run_id, backup, current):
     journal = state / "pending.json"
     require(not journal.exists(), "An interrupted switch requires operator recovery. See pending.json")
-    sha, images = release(approval)
+    sha, images = release(run_id)
     if current["sha"] == sha:
         print(f"Already deployed {sha}")
         return
@@ -179,9 +161,8 @@ def deploy(project, state, origin, approval, current):
     require(not failed.exists() or json.loads(failed.read_text())["sha"] != sha,
             "This SHA failed a previous deployment. Investigate before clearing failed.json")
     check_changes(project, current["sha"], sha)
-    window(approval)
-    check_backup(approval)
     require_closed_rooms(origin)
+    check_backup(backup)
     for ref in images.values():
         run("docker", "pull", ref, timeout=300)
     with tempfile.TemporaryDirectory(dir=state) as temporary:
@@ -196,7 +177,6 @@ def deploy(project, state, origin, approval, current):
                     "Running rollback image is unavailable")
         protected = container_ids(command, PROTECTED_SERVICES)
         expected = {service: image_id(ref) for service, ref in images.items()}
-        window(approval)
         require_closed_rooms(origin)
         atomic_json(journal, {"candidate": sha, "previous": current["sha"], "rollback_images": previous})
         try:
@@ -209,42 +189,31 @@ def deploy(project, state, origin, approval, current):
             journal.unlink()
             raise
         journal.unlink()
-        print(f"Deployed {sha} from release run {approval['release_run']}")
+        print(f"Deployed {sha} from release run {run_id}")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project-dir", type=Path, default=os.environ.get("BREAKGROUND_PROJECT_DIR"))
-    parser.add_argument("--state-dir", type=Path, required=True)
-    parser.add_argument("--origin", default=os.environ.get("BREAKGROUND_ORIGIN"))
-    args = parser.parse_args()
-    require(args.project_dir is not None, "Set the production Compose project directory")
-    require(args.origin and re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]+)?", args.origin),
+    require(len(sys.argv) == 1, "This command accepts only a release run ID on stdin")
+    request = sys.stdin.buffer.readline(22)
+    require(request.endswith(b"\n") and valid_run(request[:-1].decode("ascii")), "Invalid release run ID")
+    run_id = request[:-1].decode("ascii")
+    config = json.loads(CONFIG_FILE.read_text())
+    project = Path(config["project_dir"])
+    origin = config["origin"]
+    require(project.is_absolute(), "Use an absolute Compose project path")
+    require(re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]+)?", origin),
             "Use a verified HTTPS origin")
-    state = args.state_dir.resolve()
+    state = STATE_DIR
     with (state / "deploy.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("Deployment lock is held")
-            return
-        approval_path = state / "approval.json"
-        if not approval_path.exists():
-            return
-        require(not (state / "pending.json").exists(), "An interrupted switch requires operator recovery")
-        approval = json.loads(approval_path.read_text())
+        except BlockingIOError as error:
+            raise RuntimeError("Another deployment holds the lock") from error
         current = json.loads((state / "active.json").read_text())
-        if current["sha"] == approval["sha"] or not window_is_open(approval):
-            return
-        rooms = json.loads(fetch(args.origin, "/api/rooms"))
-        require(isinstance(rooms, list), "Invalid room API response")
-        if rooms:
-            print("Deployment deferred while a chat room is open")
-            return
         require(not os.environ.get("DOCKER_HOST") and run(
             "docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
         ).startswith(b"unix://"), "Use the Lightsail host's local Docker socket")
-        deploy(args.project_dir.resolve(), state, args.origin, approval, current)
+        deploy(project.resolve(), state, origin, run_id, Path(config["backup_file"]), current)
 
 
 if __name__ == "__main__":
