@@ -43,7 +43,7 @@ Spring Boot 실행과 로컬 PostgreSQL 연결까지 확인했고, 도메인 기
 | Build | Gradle Wrapper |
 | 로컬 환경 | Docker Compose, Make |
 
-프론트엔드는 React 또는 Next.js를 고려 중이다. AWS 배포는 아직 진행하지 않았다.
+프론트엔드는 Next.js로 만들었고 운영 환경은 AWS Lightsail에 배포한다.
 Redis는 필요해지면 검토하고, Kafka / RabbitMQ / Kubernetes / MSA는 이번 범위에서 제외한다.
 
 ## 로컬 실행
