@@ -9,9 +9,9 @@ test('accepts the server success envelope without an invented MESSAGE type', () 
 test('rejects malformed envelopes instead of rendering them as chat', () => {
   for (const value of ['null', '{}', '{"content":"x"}', '{"type":"ERROR","status":"400","message":"x"}', 'not-json']) assert.throws(() => parseChat(value));
 });
-test('uses Unicode code points for the 140 character boundary', () => {
-  assert.equal(validateContent('😀'.repeat(140)), null);
-  assert.equal(validateContent('😀'.repeat(141)), '메시지는 140자 이내로 입력해 주세요.');
+test('uses Unicode code points for the 60 character boundary', () => {
+  assert.equal(validateContent('😀'.repeat(60)), null);
+  assert.equal(validateContent('😀'.repeat(61)), '메시지는 60자 이내로 입력해 주세요.');
   assert.ok(validateContent(' \n ')); assert.ok(validateContent('a\0b'));
 });
 test('rejects invalid room arrays at the public HTTP boundary', () => {

@@ -76,7 +76,7 @@ test('live depth: session reuse, input recovery, concurrent delivery, and duplic
     const clients = [];
     t.after(() => clients.forEach(client => client.socket.terminate()));
     const runId = Date.now().toString(36);
-    const boundaryContent = runId + '😀'.repeat(140 - runId.length);
+    const boundaryContent = runId + '😀'.repeat(60 - runId.length);
 
     for (let index = 0; index < clientCount; index++) {
       const user = await prepareUser(`깊은검증${runId}${index}`);
@@ -97,10 +97,10 @@ test('live depth: session reuse, input recovery, concurrent delivery, and duplic
       assert.equal(revisit.cookie, first.cookie);
     });
 
-    await t.test('invalid JSON, content types, empty content, NUL, and 141 emoji recover on the same socket', async () => {
+    await t.test('invalid JSON, content types, empty content, NUL, and 61 emoji recover on the same socket', async () => {
       const { socket, tracker } = clients[0];
       const invalid = ['{', 'null', '[]', '{}', '{"content":3}', JSON.stringify({ content: ' \n ' }),
-        JSON.stringify({ content: 'a\0b' }), JSON.stringify({ content: '😀'.repeat(141) })];
+        JSON.stringify({ content: 'a\0b' }), JSON.stringify({ content: '😀'.repeat(61) })];
       for (const payload of invalid) {
         const count = tracker.received.length;
         socket.send(payload);

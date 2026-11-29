@@ -1,13 +1,17 @@
 'use client';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { displayTime, isRoom, parseChat, validateContent, type ChatMessage, type Room, type User } from '../lib/protocol';
+import { flushSync } from 'react-dom';
+import { displayTime, isRoom, MAX_CHAT_LENGTH, parseChat, validateContent, type ChatMessage, type Room, type User } from '../lib/protocol';
 
 import { games } from '../lib/game-catalog';
 import GlacierAtmosphere from './GlacierAtmosphere';
+import { startBubbleMotion } from './bubble-motion';
 
 type Mode = 'demo' | 'live';
 type Phase = 'entry' | 'connecting' | 'connected' | 'closed';
+type DisplayMessage = ChatMessage & { bubbleSlot: number | null };
+const SEND_CONFIRMATION_TIMEOUT_MS = 10_000;
 const activities = [
   { id: 'chat', label: '채팅', icon: '🍵' },
   { id: 'game', label: '게임', icon: '🍪' },
@@ -23,6 +27,18 @@ const THEMES: {id: Theme; label: string; description: string}[] = [
 ];
 const DEMO_ROOM: Room = { id: -1, name: '점심메뉴방', openAt: '10:00', closeAt: '11:30' };
 const DEMO_REPLIES = ['저는 오늘 따뜻한 국수가 당기네요.', '잠깐 쉬니까 조금 살 것 같아요.', '이런 얘기하면서 메뉴 정하는 게 좋네요.'];
+const ROOM_INTRODUCTIONS = new Map([
+  ['점심메뉴방', '오늘 점심 뭐 먹을지 같이 골라요.'],
+  ['저녁메뉴방', '퇴근하고 먹고 싶은 메뉴를 나눠요.'],
+  ['야근메뉴방', '늦게까지 남은 사람들과 야식 얘기를 나눠요.'],
+  ['특별 이벤트', '오늘 하루 카페에 들른 사람들과 자유롭게 이야기해요.'],
+]);
+
+function roomClosingLabel(room: Room) {
+  if (room.eventEndsAt) return `종료 ${room.eventEndsAt.slice(5, 16).replace('T', ' ')}`;
+  const closing = room.closeAt.slice(0, 5);
+  return closing === '00:00' ? '자정까지' : `${closing}까지`;
+}
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, { ...options, cache: 'no-store', credentials: 'same-origin', signal: options?.signal || AbortSignal.timeout(10000) });
   const data = await response.json().catch(() => null);
@@ -48,7 +64,7 @@ export default function Cafe({ variant, initialActivity = null }: {
   const [nickname, setNickname] = useState('');
   const [user, setUser] = useState<User | null>(null);
   const [activeRoom, setActiveRoom] = useState<Room | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [notice, setNotice] = useState('');
   const [roomError, setRoomError] = useState('');
   const [quiet, setQuiet] = useState(variant === 'spatial');
@@ -58,7 +74,8 @@ export default function Cafe({ variant, initialActivity = null }: {
   const [reportError, setReportError] = useState('');
   const [reportBusy, setReportBusy] = useState(false);
   const [reported, setReported] = useState<string[]>([]);
-  const [pending, setPending] = useState(0);
+  const [pending, setPending] = useState(false);
+  const pendingSend = useRef<{ content: string; onAccepted: () => void; timeout: ReturnType<typeof setTimeout> } | null>(null);
   const socket = useRef<WebSocket | null>(null);
   const generation = useRef(0);
   const roomRequest = useRef(0);
@@ -116,12 +133,20 @@ export default function Cafe({ variant, initialActivity = null }: {
     }
   }, [activity]);
 
+  const finishSend = useCallback((accepted = false) => {
+    const submission = pendingSend.current;
+    pendingSend.current = null;
+    if (submission) clearTimeout(submission.timeout);
+    setPending(false);
+    if (accepted) submission?.onAccepted();
+  }, []);
+
   const disconnect = useCallback(() => {
     generation.current += 1;
     if (socket.current) { const ws = socket.current; socket.current = null; ws.close(1000, 'leaving'); }
     timers.current.forEach(clearTimeout); timers.current = [];
-    setPending(0);
-  }, []);
+    finishSend();
+  }, [finishSend]);
   const loadRooms = useCallback(async (nextMode: Mode, signal?: AbortSignal) => {
     const current = ++roomRequest.current;
     setRoomError('');
@@ -135,7 +160,13 @@ export default function Cafe({ variant, initialActivity = null }: {
     finally { if (!signal?.aborted && roomRequest.current === current) setLoading(false); }
   }, []);
   useEffect(() => { const controller = new AbortController(); void loadRooms(mode, controller.signal); return () => controller.abort(); }, [mode, loadRooms]);
-  useEffect(() => () => { generation.current += 1; socket.current?.close(); timers.current.forEach(clearTimeout); }, []);
+  useEffect(() => () => {
+    generation.current += 1;
+    socket.current?.close();
+    timers.current.forEach(clearTimeout);
+    if (pendingSend.current) clearTimeout(pendingSend.current.timeout);
+    pendingSend.current = null;
+  }, []);
   useEffect(() => { if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight; }, [messages]);
   useEffect(() => {
     if (!reportTarget) return;
@@ -156,23 +187,45 @@ export default function Cafe({ variant, initialActivity = null }: {
   }, [reportTarget, reportBusy]);
 
   function changeMode(next: Mode) { disconnect(); setMode(next); setPhase('entry'); setUser(null); setMessages([]); setNotice(''); setReportTarget(null); setReported([]); }
-  function append(message: ChatMessage) {
-    setMessages(old => old.some(item => item.id === message.id) ? old : [...old.slice(-199), message]);
+  function append(message: ChatMessage, ownUserId: number) {
+    setMessages(old => {
+      if (old.some(item => item.id === message.id)) return old;
+      if (message.authorId === ownUserId) {
+        return [...old.slice(-199), { ...message, bubbleSlot: null }];
+      }
+      const recentGuests = old.filter(item => item.bubbleSlot !== null).slice(-3);
+      const freeSlots = [0, 1, 2].filter(slot => recentGuests.every(item => item.bubbleSlot !== slot));
+      const slotSeed = message.id.charCodeAt(message.id.length - 1) || 0;
+      const bubbleSlot = freeSlots.length > 0 ? freeSlots[slotSeed % freeSlots.length] : recentGuests[0]?.bubbleSlot ?? 0;
+      return [...old.slice(-199), { ...message, bubbleSlot }];
+    });
   }
-  async function enter(event: FormEvent) {
-    event.preventDefault(); if (loading || phase === 'connecting' || selected === null) return;
-    const room = rooms.find(item => item.id === selected); if (!room) return;
-    if (nickname.trim().length > 30) { setNotice('닉네임은 30자 이내로 입력해 주세요.'); return; }
+  function showConnectedRoom(connection: number) {
+    const show = () => {
+      if (generation.current === connection) setPhase(current => current === 'connecting' ? 'connected' : current);
+    };
+    if (minimal && typeof document.startViewTransition === 'function' &&
+        !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      document.startViewTransition(() => flushSync(show));
+    } else {
+      show();
+    }
+  }
+  async function enter(room: Room) {
+    if (loading || roomError || phase !== 'entry') return;
+    const requestedNickname = minimal ? '' : nickname.trim();
+    if (requestedNickname.length > 30) { setNotice('닉네임은 30자 이내로 입력해 주세요.'); return; }
     disconnect(); const current = generation.current;
     setNotice(''); setPhase('connecting'); setMessages([]); setReported([]); setActiveRoom(room);
     if (mode === 'demo') {
-      const me: User = { id: 1, nickname: nickname.trim() || '느긋한오리', status: 'ACTIVE' };
-      setUser(me); setPhase('connected');
-      append(sampleMessage(room.id, 2, '체험 도우미', '어서 와요. 오늘 점심은 뭐 드실 거예요?'));
+      const me: User = { id: 1, nickname: requestedNickname || '느긋한오리', status: 'ACTIVE' };
+      setUser(me);
+      append(sampleMessage(room.id, 2, '체험 도우미', '어서 와요. 오늘 점심은 뭐 드실 거예요?'), me.id);
+      showConnectedRoom(current);
       return;
     }
     try {
-      const me = await request<User>('/anonymoususer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nickname: nickname.trim() || null }) });
+      const me = await request<User>('/anonymoususer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nickname: requestedNickname || null }) });
       if (generation.current !== current) return;
       if (me.status === 'BANNED') throw new Error('현재 차단 상태라 입장할 수 없어요.');
       if (!Number.isInteger(me.id) || typeof me.nickname !== 'string' || me.status !== 'ACTIVE') throw new Error('사용자 응답을 확인할 수 없어요.');
@@ -180,37 +233,58 @@ export default function Cafe({ variant, initialActivity = null }: {
       const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/rooms/${room.id}`);
       socket.current = ws;
       const timeout = setTimeout(() => { if (generation.current === current && ws.readyState !== WebSocket.OPEN) { setNotice('연결 시간이 초과됐어요. 다시 입장해 주세요.'); ws.close(); setPhase('closed'); } }, 10000);
-      ws.onopen = () => { clearTimeout(timeout); if (generation.current !== current) { ws.close(); return; } setPhase('connected'); };
+      ws.onopen = () => { clearTimeout(timeout); if (generation.current !== current) { ws.close(); return; } showConnectedRoom(current); };
       ws.onmessage = event => {
         if (generation.current !== current) return;
         try {
           const data = parseChat(event.data);
           if ('type' in data) {
-            setNotice(data.message); setPending(0);
-            if (data.status === 401 || data.status === 403) { setPhase('closed'); ws.close(1008, 'policy'); }
-          } else if (data.roomId === room.id) { append(data); if (data.authorId === me.id) setPending(value => Math.max(0, value - 1)); }
+            setNotice(data.message); finishSend();
+            if (data.status === 401 || data.status === 403) setPhase('closed');
+          } else if (data.roomId === room.id) {
+            append(data, me.id);
+            if (data.authorId === me.id && data.content === pendingSend.current?.content) finishSend(true);
+          }
         } catch { setNotice('받은 메시지를 표시하지 못했어요.'); }
       };
       ws.onerror = () => { if (generation.current === current) setNotice('채팅에 연결하지 못했어요. 방 운영 상태와 서버 연결을 확인해 주세요.'); };
-      ws.onclose = event => { clearTimeout(timeout); if (generation.current !== current) return; setPhase('closed'); setPending(0); setNotice(old => old || (event.code === 1008 ? '서버 정책에 따라 연결이 종료됐어요.' : '연결이 종료됐어요. 다시 입장할 수 있어요.')); };
+      ws.onclose = event => { clearTimeout(timeout); if (generation.current !== current) return; setPhase('closed'); finishSend(); setNotice(old => old || (event.code === 1008 ? '서버 정책에 따라 연결이 종료됐어요.' : '연결이 종료됐어요. 다시 입장할 수 있어요.')); };
     } catch (error) { if (generation.current === current) { setNotice(error instanceof Error ? error.message : '입장하지 못했어요.'); setPhase('entry'); } }
   }
   function leave() { disconnect(); setPhase('entry'); setMessages([]); setNotice(''); setReportTarget(null); void loadRooms(mode); }
-  function send(draft: string): boolean {
-    if (phase !== 'connected' || !user || !activeRoom) return false;
-    const error = validateContent(draft); if (error) { setNotice(error); return false; }
+  function openReport(message: ChatMessage) {
+    setReportTarget(message); setReason(''); setReportError(''); setNotice('');
+  }
+  function returnToCafe() {
+    leave();
+    chooseActivity(null);
+    if (mode !== 'live') setMode('live');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+  function send(draft: string, onAccepted: () => void) {
+    if (phase !== 'connected' || !user || !activeRoom || pendingSend.current) return;
+    const error = validateContent(draft); if (error) { setNotice(error); return; }
     const content = draft.trim(); setNotice('');
     if (mode === 'demo') {
-      append(sampleMessage(activeRoom.id, user.id, user.nickname, content));
+      append(sampleMessage(activeRoom.id, user.id, user.nickname, content), user.id);
       const current = generation.current;
       const reply = DEMO_REPLIES[messages.filter(item => item.authorId === user.id).length % DEMO_REPLIES.length];
-      timers.current.push(setTimeout(() => { if (generation.current === current) append(sampleMessage(activeRoom.id, 2, '체험 도우미', reply)); }, 650));
+      timers.current.push(setTimeout(() => {
+        if (generation.current === current) append(sampleMessage(activeRoom.id, 2, '체험 도우미', reply), user.id);
+      }, 650));
+      onAccepted();
     } else {
-      if (socket.current?.readyState !== WebSocket.OPEN) { setNotice('연결이 끊겼어요. 다시 입장해 주세요.'); setPhase('closed'); return false; }
-      try { socket.current.send(JSON.stringify({ content })); setPending(value => value + 1); }
-      catch { setNotice('전송하지 못했어요. 연결을 확인해 주세요.'); return false; }
+      if (socket.current?.readyState !== WebSocket.OPEN) { setNotice('연결이 끊겼어요. 다시 입장해 주세요.'); setPhase('closed'); return; }
+      try {
+        socket.current.send(JSON.stringify({ content }));
+        const timeout = setTimeout(() => {
+          finishSend();
+          setNotice('전송 확인을 받지 못했어요. 대화를 확인한 뒤 다시 보내 주세요.');
+        }, SEND_CONFIRMATION_TIMEOUT_MS);
+        pendingSend.current = { content, onAccepted, timeout };
+        setPending(true);
+      } catch { setNotice('전송하지 못했어요. 연결을 확인해 주세요.'); }
     }
-    return true;
   }
   async function report(event: FormEvent) {
     event.preventDefault(); if (!reportTarget || !activeRoom || reportBusy) return;
@@ -231,10 +305,7 @@ export default function Cafe({ variant, initialActivity = null }: {
     <header className="cafe-header">
       <Link href="/minimal" className="wordmark" onNavigate={() => {
         if (!minimal) return;
-        if (activity !== null) chooseActivity(null);
-        leave();
-        if (mode !== 'live') setMode('live');
-        window.scrollTo({ top: 0, behavior: 'instant' });
+        returnToCafe();
       }}>breakground</Link>
       {!minimal && <nav aria-label="게임"><Link href="/games">게임</Link></nav>}
     </header>
@@ -247,7 +318,8 @@ export default function Cafe({ variant, initialActivity = null }: {
     {!minimal && <div className="scene-actions">
       <button onClick={() => setQuiet(value => !value)}>{quiet ? '입장 · 대화 열기' : '공간만 보기'}</button>
     </div>}
-    <section className={`conversation-console ${quiet ? 'console-hidden' : ''}`} aria-label={showActivities ? '쉬는 방법 고르기' : entering ? '방 입장' : '채팅'}>
+    <section className={`conversation-console ${quiet ? 'console-hidden' : ''}`} data-activity={activity}
+      aria-label={showActivities ? '쉬는 방법 고르기' : entering ? '방 입장' : '채팅'}>
       {showActivities && <div className="shelf-curtain" data-open={activity === null} id="activity-shelf"
         ref={shelfRef} inert={activity !== null} aria-hidden={activity !== null}>
         <div className="shelf-curtain-inner">
@@ -277,27 +349,51 @@ export default function Cafe({ variant, initialActivity = null }: {
       </ul>}
       {showActivities && activity === 'meditation' && <MeditationTimer />}
       {showChat && <div className="console-bezel">
-      {!entering && <div className="console-topline"><span className="console-state" role="status">
-        {phase === 'closed' ? '연결 종료' : mode === 'demo' ? '체험 중' : '연결됨'}
-      </span></div>}
-      {entering ? <form className="entry-form" onSubmit={enter}>
+      {entering ? minimal ? <div className="room-guide">
+        {loading ? <p role="status">방을 찾아보고 있어요…</p>
+          : roomError ? <div className="room-guide-empty"><p role="status">{roomError}</p>
+              <button className="room-wayfinding" type="button" onClick={() => void loadRooms(mode)}>다시 시도</button></div>
+          : rooms.length ? <ul className="room-signs" aria-label="지금 열린 방">
+              {rooms.map(room => {
+                const introduction = ROOM_INTRODUCTIONS.get(room.name);
+                return <li key={room.id}>
+                  <button className="room-sign" type="button" disabled={phase === 'connecting'}
+                    aria-label={`${room.name} 입장`} aria-describedby={`room-details-${room.id}`}
+                    onClick={() => void enter(room)}>
+                    <strong>{room.name}</strong>
+                    <span className="room-sign-arrow" aria-hidden="true">→</span>
+                    <span className="room-sign-details" id={`room-details-${room.id}`}>
+                      {introduction && <span>{introduction}</span>}
+                      <small>{mode === 'demo' ? '체험 대화' : roomClosingLabel(room)}</small>
+                    </span>
+                  </button>
+                </li>;
+              })}
+            </ul>
+          : <div className="room-guide-empty"><strong>지금은 열린 방이 없어요.</strong>
+              <button className="room-wayfinding" type="button" onClick={() => void loadRooms(mode)}>방 목록 새로고침</button></div>}
+        {phase === 'connecting' && <p role="status">{activeRoom?.name}에 들어가는 중이에요…</p>}
+      </div> : <form className="entry-form" onSubmit={event => {
+        event.preventDefault();
+        const room = rooms.find(item => item.id === selected);
+        if (room) void enter(room);
+      }}>
         <fieldset disabled={loading || phase === 'connecting'}>
-          <legend>{mode === 'demo' && minimal ? '채팅 체험' : '지금 열린 방'}</legend>
+          <legend>지금 열린 방</legend>
           {loading ? <p className="room-empty" role="status">방을 찾아보고 있어요…</p>
             : roomError ? <div className="room-empty"><p role="status">{roomError}</p>
                 <button type="button" onClick={() => void loadRooms(mode)}>다시 시도</button></div>
-            : rooms.length ? <div className={minimal ? "room-options lobby-rooms" : "room-options"}>
+            : rooms.length ? <div className="room-options">
                 {rooms.map(room => <label key={room.id} className={`room-option ${selected === room.id ? 'selected' : ''}`}>
                   <input type="radio" name="room" value={room.id} checked={selected === room.id} onChange={() => setSelected(room.id)}/>
                   <span className="room-name"><strong>{room.name}</strong><small>{room.eventEndsAt ? `종료 ${room.eventEndsAt.slice(5, 16).replace("T", " ")}` : `${room.openAt.slice(0, 5)}–${room.closeAt.slice(0, 5)}`}</small></span>
-                  {minimal && <span className="room-signal" aria-hidden="true" />}
                 </label>)}
               </div>
             : <div className="room-empty"><strong>지금은 열린 방이 없어요.</strong>
                 <p>평일에 채팅방이 열려요.</p>
                 <button type="button" onClick={() => void loadRooms(mode)}>방 목록 새로고침</button></div>}
         </fieldset>
-        {(!minimal || rooms.length > 0) && <div className="entry-bottom">
+        <div className="entry-bottom">
           <label className="nickname-label" htmlFor="nickname">닉네임 <span>선택</span>
             <input id="nickname" value={nickname} onChange={event => setNickname(event.target.value)}
               placeholder="비워두면 자동 생성" maxLength={30} autoComplete="off" disabled={phase === 'connecting'}/>
@@ -305,14 +401,36 @@ export default function Cafe({ variant, initialActivity = null }: {
           <button className="primary-action" type="submit" disabled={selected === null || loading || !!roomError || phase === 'connecting'}>
             {phase === 'connecting' ? '입장하는 중…' : '입장하기'}
           </button>
-        </div>}
-        {minimal && mode === 'demo' && <p className="entry-note">예시 대화예요. 입력한 내용은 저장하지 않아요.</p>}
-      </form> : <div className="chat-panel"><div className="chat-heading"><div><h2>{activeRoom?.name}</h2><p><strong>{user?.nickname}</strong>으로 쉬는 중</p></div><button className="leave" onClick={leave}>{phase === 'closed' ? '다시 입장' : '나가기'}</button></div>
-        <div className="transcript" ref={transcript} role="log" aria-label="대화 내용" aria-live="polite" aria-relevant="additions text">
-          <p className="chat-welcome">{mode === 'demo' ? '체험 도우미가 예시 답변을 보내요.' : '입장 후 도착하는 대화부터 보여요.'}</p>
-          {messages.map(message => <article className={`message ${message.authorId === user?.id ? 'mine' : ''}`} key={message.id}><div className="message-meta"><strong>{message.authorId === user?.id ? `${message.nickname} (나)` : message.nickname}</strong><time>{displayTime(message.sentAt)}</time>{message.authorId !== user?.id && <button disabled={reported.includes(message.id) || phase !== 'connected'} onClick={() => { setReportTarget(message); setReason(''); setReportError(''); setNotice(''); }}>{reported.includes(message.id) ? '신고됨' : '신고'}</button>}</div><p>{message.content}</p></article>)}
         </div>
+      </form> : <div className="chat-panel">
+        <div className="chat-heading">
+          <div className="chat-room-title">
+            <h2>{activeRoom?.name}</h2>
+            <p>{user?.nickname} <span aria-hidden="true">·</span> <span className="console-state" role="status">
+              {phase === 'closed' ? '연결 종료' : mode === 'demo' ? '체험 중' : '연결됨'}
+            </span></p>
+          </div>
+          {!minimal && <button className="leave" onClick={leave}>{phase === 'closed' ? '다시 입장' : '나가기'}</button>}
+        </div>
+        {minimal ? <ChatBubbles messages={messages} reported={reported} canReport={phase === 'connected'} onReport={openReport} />
+        : <div className="transcript" ref={transcript}
+          role="log" aria-label="대화 내용" aria-live="polite" aria-relevant="additions text">
+          {messages.length === 0 && <p className="chat-welcome">아직 대화가 없어요. 먼저 인사를 건네보세요.</p>}
+          {messages.map(message => {
+            const own = message.authorId === user?.id;
+            return <article className={`message ${own ? 'mine' : ''}`} key={message.id}>
+              <div className="message-meta">
+                <strong>{own ? `${message.nickname} (나)` : message.nickname}</strong>
+                <time>{displayTime(message.sentAt)}</time>
+                {!own && <button disabled={reported.includes(message.id) || phase !== 'connected'}
+                  onClick={() => openReport(message)}>{reported.includes(message.id) ? '신고됨' : '신고'}</button>}
+              </div>
+              <p>{message.content}</p>
+            </article>;
+          })}
+        </div>}
         <ChatComposer phase={phase} pending={pending} onSend={send} />
+        {minimal && phase === 'closed' && <button className="chat-footer-link" type="button" onClick={leave}>방 다시 고르기</button>}
       </div>}
       {notice && <p className="notice" role="status">{notice}</p>}
       </div>}
@@ -344,25 +462,71 @@ export default function Cafe({ variant, initialActivity = null }: {
   </main>;
 }
 
+function ChatBubbles({ messages, reported, canReport, onReport }: {
+  messages: DisplayMessage[];
+  reported: string[];
+  canReport: boolean;
+  onReport: (message: ChatMessage) => void;
+}) {
+  const field = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (field.current) return startBubbleMotion(field.current);
+  }, []);
+
+  const guests = messages.filter(message => message.bubbleSlot !== null).slice(-4);
+  const ownMessages = messages.filter(message => message.bubbleSlot === null).slice(-3);
+  const popped = guests.length === 4 ? guests[0] : undefined;
+
+  return <div className="chat-bubbles" ref={field} role="log" aria-label="지금 떠 있는 대화" aria-relevant="additions">
+    {messages.length === 0 && <p className="chat-welcome">아직 대화가 없어요. 먼저 인사를 건네보세요.</p>}
+    {guests.map((message, index) => <article className="chat-bubble" key={message.id} data-slot={message.bubbleSlot}
+      data-long={[...message.content].length > 18 || undefined}
+      data-popped={message === popped || undefined} aria-hidden={message === popped || undefined}
+      data-desktop-only={index === guests.length - 3 || undefined}>
+      <p>{message.content}</p>
+      <button className="bubble-report" type="button" aria-label={reported.includes(message.id) ? '신고됨' : '메시지 신고'}
+        disabled={message === popped || !canReport || reported.includes(message.id)}
+        onClick={() => onReport(message)} />
+    </article>)}
+    {ownMessages.map((message, index) => <article className="chat-bubble" key={message.id} data-slot="mine"
+      data-own-position={ownMessages.length - 1 - index} data-long={[...message.content].length > 18 || undefined}>
+      <span>나</span>
+      <p>{message.content}</p>
+    </article>)}
+  </div>;
+}
+
 function ChatComposer({ phase, pending, onSend }: {
   phase: Phase;
-  pending: number;
-  onSend: (draft: string) => boolean;
+  pending: boolean;
+  onSend: (draft: string, onAccepted: () => void) => void;
 }) {
   const [draft, setDraft] = useState('');
+  const draftRevision = useRef(0);
   const connected = phase === 'connected';
   const trimmed = draft.trim();
+  const length = [...trimmed].length;
+  const status = length > MAX_CHAT_LENGTH ? `메시지는 ${MAX_CHAT_LENGTH}자 이내로 입력해 주세요.`
+    : pending ? '전송 확인 중' : '';
 
   return <>
+    {status && <div className="composer-meta" role="status">{status}</div>}
     <form className="composer" onSubmit={event => {
       event.preventDefault();
-      if (onSend(draft)) setDraft('');
+      if (length > MAX_CHAT_LENGTH) return;
+      const submittedRevision = draftRevision.current;
+      onSend(draft, () => {
+        if (draftRevision.current === submittedRevision) setDraft('');
+      });
     }}>
       <label className="sr-only" htmlFor="message">메시지</label>
       <textarea
         id="message"
         value={draft}
-        onChange={event => setDraft(event.target.value)}
+        onChange={event => {
+          draftRevision.current += 1;
+          setDraft(event.target.value);
+        }}
         placeholder={phase === 'closed' ? '연결이 종료됐어요.' : '가볍게 한마디 남겨보세요'}
         disabled={!connected}
         rows={1}
@@ -373,12 +537,9 @@ function ChatComposer({ phase, pending, onSend }: {
           }
         }}
       />
-      <button className="primary-action" type="submit" disabled={!connected || !trimmed}>보내기</button>
+      <span className="composer-count">{length}/{MAX_CHAT_LENGTH}</span>
+      <button className="primary-action" type="submit" disabled={!connected || pending || !trimmed || length > MAX_CHAT_LENGTH}>보내기</button>
     </form>
-    <div className="composer-meta">
-      <span>{[...trimmed].length}/140</span>
-      <span>{pending ? `전송 확인 중 ${pending}건` : 'Enter 전송 · Shift + Enter 줄바꿈'}</span>
-    </div>
   </>;
 }
 
