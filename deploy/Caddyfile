@@ -11,9 +11,7 @@
 	}
 }
 
-{$BREAKGROUND_SITE} {
-	{$BREAKGROUND_TLS}
-
+(application_routes) {
 	header {
 		Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
 		X-Frame-Options DENY
@@ -41,4 +39,13 @@
 	handle {
 		reverse_proxy frontend:3000
 	}
+}
+
+{$BREAKGROUND_SITE} {
+	{$BREAKGROUND_TLS}
+	import application_routes
+}
+
+{$BREAKGROUND_PUBLIC_SITE:breakdoze.com} {
+	import application_routes
 }

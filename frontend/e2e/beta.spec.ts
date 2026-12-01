@@ -63,6 +63,7 @@ test('a rejected chat message stays in the composer until a confirmed send', asy
 
 test('café is usable before choosing chat or a game', async ({page}) => {
   await page.goto('/');
+  await expect(page).toHaveTitle('히든라운지 (Breakdoze) — 잠깐 쉬어가는 곳');
   await expect(page.getByRole('heading', {name: '잠깐 쉬어요.'})).toBeVisible();
   await expect(page.getByLabel('닉네임')).toHaveCount(0);
   const shelf = page.getByRole('group', {name: '쉬는 방법', exact: true});
@@ -82,7 +83,7 @@ test('café is usable before choosing chat or a game', async ({page}) => {
   await page.getByRole('button', {name: '채팅', exact: true}).click();
   await expect(page.getByRole('heading', {name: '채팅방'})).toBeVisible();
   await expect(page.getByRole('list', {name: '지금 열린 방'}).getByRole('button').first()).toBeVisible();
-  await page.getByRole('link', {name: 'breakground'}).click();
+  await page.getByRole('link', {name: '히든라운지', exact: true}).click();
   await expect(page.getByRole('heading', {name: '잠깐 쉬어요.'})).toBeVisible();
   const game = page.getByRole('button', {name: '게임', exact: true});
   await game.focus();
@@ -162,7 +163,7 @@ test('a room sign opens bubbles and the cafe exit returns to the shelf', async (
   await expect(bubbles.getByText('예시 4', {exact: true})).toBeVisible();
 
 
-  await page.getByRole('link', {name: 'breakground', exact: true}).click();
+  await page.getByRole('link', {name: '히든라운지', exact: true}).click();
   await expect(page.getByRole('heading', {name: '잠깐 쉬어요.'})).toBeVisible();
   await expect(page.getByRole('button', {name: '채팅', exact: true})).toBeFocused();
 });
