@@ -1,0 +1,106 @@
+import * as THREE from 'three';
+
+export type Spot = {
+  id: string;
+  label: string;
+  x: number;
+  z: number;
+  height?: number;
+  pose?: 'sit' | 'lie' | 'blanket';
+  seatY?: number;
+  rotation?: number;
+  feedback?: string;
+};
+export type World = {
+  background: string;
+  fog?: string;
+  camera: [number, number, number];
+  target: [number, number, number];
+  spawn: [number, number];
+  bounds: [number, number, number, number];
+  blocks: [number, number, number, number][];
+  spots: Spot[];
+  showDice?: (value: 'rolling' | number | null) => void;
+  throwStone?: (count: number) => void;
+  onVisit?: (spot: Spot) => void;
+  animate?: (time: number, reduced: boolean) => void;
+};
+
+export function box(parent: THREE.Object3D, color: string, w: number, h: number, d: number,
+  x: number, y: number, z: number, rotation = 0) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({color, roughness: .82}));
+  mesh.position.set(x, y, z);
+  mesh.rotation.y = rotation;
+  parent.add(mesh);
+  return mesh;
+}
+
+export function ellipse(parent: THREE.Object3D, color: string, radius: number, x: number, y: number, z: number,
+  sx = 1, sy = 1, sz = 1, detail = 16) {
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, detail, 10), new THREE.MeshStandardMaterial({color, roughness: .85}));
+  mesh.scale.set(sx, sy, sz);
+  mesh.position.set(x, y, z);
+  parent.add(mesh);
+  return mesh;
+}
+
+export function cylinder(parent: THREE.Object3D, color: string, top: number, bottom: number, height: number,
+  x: number, y: number, z: number, detail = 12) {
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, height, detail), new THREE.MeshStandardMaterial({color}));
+  mesh.position.set(x, y, z);
+  parent.add(mesh);
+  return mesh;
+}
+
+export function beam(parent: THREE.Object3D, color: string, radius: number, from: THREE.Vector3, to: THREE.Vector3) {
+  const offset = to.clone().sub(from);
+  const mid = from.clone().lerp(to, .5);
+  const mesh = cylinder(parent, color, radius, radius, offset.length(), mid.x, mid.y, mid.z, 8);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), offset.normalize());
+  return mesh;
+}
+
+export function sign(parent: THREE.Object3D, lines: string[], x: number, y: number, z: number, w: number, h: number,
+  bg: string, fg: string) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 1024, 256);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = fg;
+  lines.forEach((line, i) => {
+    ctx.font = i === 0 ? 'bold 86px sans-serif' : '500 44px sans-serif';
+    ctx.fillText(line, 512, lines.length === 1 ? 128 : 80 + 105 * i, 940);
+  });
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({map: texture}));
+  plane.position.set(x, y, z);
+  parent.add(plane);
+  return plane;
+}
+
+export function light(scene: THREE.Scene, sky: string, ground: string, sun: string, intensity = 2) {
+  scene.add(new THREE.HemisphereLight(sky, ground, 2.2));
+  const directional = new THREE.DirectionalLight(sun, intensity);
+  directional.position.set(-8, 15, 7);
+  scene.add(directional);
+}
+
+export function palm(parent: THREE.Object3D, x: number, z: number, height: number) {
+  const group = new THREE.Group();
+  group.position.set(x, 0, z);
+  parent.add(group);
+  beam(group, '#a46c42', .17, new THREE.Vector3(0, 0, 0), new THREE.Vector3(.45, height, 0));
+  for (let i = 0; i < 8; i++) {
+    const leaf = new THREE.Group();
+    leaf.position.set(.45, height, 0);
+    leaf.rotation.y = i * Math.PI / 4;
+    group.add(leaf);
+    ellipse(leaf, i % 2 ? '#358f71' : '#529e73', 1, 1, .05, 0, 1.27, .12, .31, 8).rotation.z = -.19;
+  }
+  return group;
+}

@@ -28,7 +28,7 @@ test('a rejected chat message stays in the composer until a confirmed send', asy
       void socket.close({code: 1008, reason: 'policy'});
     });
   });
-  await page.goto('/');
+  await page.goto('/minimal');
   await page.getByRole('button', {name: '채팅', exact: true}).click();
   await page.getByRole('button', {name: '점심메뉴방 입장'}).click();
   const composer = page.getByRole('textbox', {name: '메시지'});
@@ -62,7 +62,7 @@ test('a rejected chat message stays in the composer until a confirmed send', asy
 });
 
 test('café is usable before choosing chat or a game', async ({page}) => {
-  await page.goto('/');
+  await page.goto('/minimal');
   await expect(page).toHaveTitle('히든라운지 (Breakdoze) — 잠깐 쉬어가는 곳');
   await expect(page.getByRole('heading', {name: '잠깐 쉬어요.'})).toBeVisible();
   await expect(page.getByLabel('닉네임')).toHaveCount(0);
@@ -131,7 +131,7 @@ test('a room sign opens bubbles and the cafe exit returns to the shelf', async (
     };
   });
 
-  await page.goto('/');
+  await page.goto('/minimal');
   await page.getByRole('button', {name: '채팅', exact: true}).click();
   await expect(page.getByRole('list', {name: '지금 열린 방'}).getByRole('button')).toHaveCount(2);
   await expect(page.getByRole('textbox', {name: /닉네임/})).toHaveCount(0);
@@ -191,7 +191,7 @@ test('both bubbles pop on contact while a distant bubble stays visible', async (
     socket.onMessage(payload => deliver('own', 1, JSON.parse(String(payload)).content));
   });
 
-  await Promise.all([page.waitForResponse('**/api/rooms'), page.goto('/')]);
+  await Promise.all([page.waitForResponse('**/api/rooms'), page.goto('/minimal')]);
   await page.getByRole('button', {name: '채팅', exact: true}).click();
   await page.getByRole('button', {name: '점심메뉴방 입장'}).click();
   const composer = page.getByRole('textbox', {name: '메시지', exact: true});
@@ -226,7 +226,7 @@ test('the shelf remains usable when room loading fails or returns no rooms', asy
       ? {json: []}
       : {status: 503, json: {message: '방 목록을 불러오지 못했어요.'}});
   });
-  await page.goto('/');
+  await page.goto('/minimal');
   await page.getByRole('button', {name: '채팅', exact: true}).click();
   await expect(page.getByRole('status')).toContainText('방 목록을 불러오지 못했어요.');
   roomsAvailable = true;

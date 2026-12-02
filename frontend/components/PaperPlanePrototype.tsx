@@ -30,7 +30,7 @@ function walkingLoop(x: number, z: number, width: number, depth: number) {
   ].map(([u, v]) => new T.Vector3(x + u * width, 0, z + v * depth)), true, 'centripetal');
 }
 
-export default function PaperPlanePrototype() {
+export default function PaperPlanePrototype({onExit}: {onExit?: () => void}) {
   const host = useRef<HTMLDivElement>(null);
   const targetButton = useRef<HTMLButtonElement>(null);
   const aimMeter = useRef<HTMLDivElement>(null);
@@ -775,7 +775,7 @@ export default function PaperPlanePrototype() {
 
   return <main className={styles.game}>
     <header className={styles.header}>
-      <Link href="/games">게임 목록</Link>
+      {onExit ? <button onClick={onExit}>내 방으로 돌아가기</button> : <Link href="/games">게임 목록</Link>}
       <button onClick={() => controls.current?.pause()} disabled={unavailable || view.phase === 'mail' || over}>
         {paused ? '계속하기' : '잠깐 멈춤'}
       </button>
