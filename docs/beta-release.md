@@ -58,3 +58,15 @@ bash scripts/rehearse-beta-recovery.sh FRONTEND BACKEND PREVIOUS_FRONTEND PREVIO
 채팅방이 닫힌 승인된 시간에 `main`에서 **Deploy to Lightsail**을 수동 실행해 성공한 **Release images** 실행 번호를 입력한다. Actions 로그, `active.json`, 실제 HTTPS·컨테이너 상태와 이전 이미지 복구 경로를 확인한다. 운영 시험과 복구 결과를 검토한 뒤 `LIGHTSAIL_AUTO_DEPLOY=true`로 바꾸면 다음 성공한 릴리스부터 자동 배포한다.
 
 후보의 HTTPS, 방 API, 이미지 ID 또는 보호 대상 컨테이너 ID 점검이 실패하면 이전 이미지로 복구한다. 같은 SHA를 다시 시도하려면 원인을 해결한 뒤 `failed.json`을 정리한다. 연결이 중단됐거나 복구에 실패해 `pending.json`이 남으면 다음 교체를 차단한다. 운영자는 공유 `deploy.lock` 아래 실제 컨테이너 상태를 확인한 뒤 복구한다. 이전 이미지는 롤백에 사용할 수 있도록 남겨 둔다.
+
+## 히든라운지 공식 도메인 전환
+
+Porkbun의 루트 도메인 A 레코드는 Host를 비우고 값에 운영 Lightsail 고정 IPv4를 넣는다. 공식 주소는 `https://breakdoze.com`이다. Caddy에서 이 호스트는 기존 IP 사이트와 같은 라우트를 사용하며 공개 인증서 발급·갱신과 HTTP 리다이렉트는 Caddy가 처리한다. 기존 IP 사이트는 배포 헬스 체크와 복구에 계속 사용한다.
+
+운영 적용 전 공개 DNS가 고정 IPv4를 가리키는지, 해당하지 않는 AAAA 레코드가 없는지 확인한다. 자동 배포 스위치는 `false`로 설정한다. 방이 닫힌 시간에 운영자 경로와 공유 배포 잠금 아래 현재 Caddyfile, 활성 릴리스 SHA, 이미지 digest 및 PostgreSQL 백업을 확인한다. 이 변경은 Caddy 설정을 포함하므로 기존 수동 운영 절차로 적용한다.
+
+기존 Caddyfile을 따로 보관하고 같은 Caddy 컨테이너에서 후보 구성을 검증한다. 기존 bind mount 파일의 내용을 갱신한 뒤 `caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile`로 재로드한다. 새 도메인의 공개 HTTPS와 기존 IP 헬스 체크를 확인한 후, 검증된 프런트·백엔드 이미지를 기존 PostgreSQL 볼륨에 연결한다. Flyway를 끄고 앱 서비스만 교체한다.
+
+PC와 모바일에서 HTTP 리다이렉트, 홈과 방 목록, 익명 쿠키 속성, WebSocket 입장과 메시지 왕복을 확인한다. 이전 IP에서 발급된 호스트 전용 익명 쿠키는 새 도메인으로 전달되지 않으므로 새 주소에서는 새 익명 세션이 시작된다.
+
+검증에 실패하면 변경한 Caddyfile을 보관본으로 되돌려 재로드하고, 앱 이미지를 교체한 경우 이전 정상 이미지 digest로 앱 서비스만 복구한다. 기존 IP의 HTTPS와 PostgreSQL 컨테이너·볼륨 상태를 재확인한다.

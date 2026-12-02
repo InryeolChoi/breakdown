@@ -103,7 +103,7 @@ test('mail plane finishes five deliveries and returns home', async ({page}, test
   await expect(target).toBeVisible({timeout: 20_000});
   await page.getByRole('link', {name: '게임 목록'}).click();
   await expect(page.getByRole('list', {name: '게임 목록'})).toBeVisible();
-  await page.getByRole('link', {name: 'breakground'}).click();
+  await page.getByRole('link', {name: '히든라운지', exact: true}).click();
   await expect(page.getByRole('heading', {name: '잠깐 쉬어요.'})).toBeVisible();
 });
 

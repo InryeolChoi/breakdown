@@ -306,7 +306,7 @@ export default function Cafe({ variant, initialActivity = null }: {
       <Link href="/minimal" className="wordmark" onNavigate={() => {
         if (!minimal) return;
         returnToCafe();
-      }}>breakground</Link>
+      }}>히든라운지</Link>
       {!minimal && <nav aria-label="게임"><Link href="/games">게임</Link></nav>}
     </header>
     {!minimal && <div className="mode-bar">
