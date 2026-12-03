@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import type {CoastTravelerFactory} from './quaternius-traveler';
 import type {Solid} from './character-collision';
 
-export type WorldSound = 'footstep-sand' | 'footstep-wood' | 'footstep-water' | 'splash' | 'swim' | 'bubble' | 'hammock' | 'sand-work';
+export type Surface = 'sand' | 'wood' | 'stone' | 'snow';
+export type WorldSound = `footstep-${Surface}` | 'footstep-water' | 'splash' | 'swim' | 'bubble' | 'hammock' | 'sand-work' |
+  'bell' | 'knock' | 'pour' | 'bow' | 'thud' | 'shutter' | 'rail' | 'tunnel-in' | 'tunnel-out' | 'ride-start' | 'ride-clank' | 'cheer';
 
 export type RestActivity = {
   progress?: () => number;
@@ -22,7 +24,15 @@ export type Spot = {
   z: number;
   height?: number;
   pose?: 'sit' | 'lie' | 'blanket';
-  action?: 'rest' | 'shell' | 'skip' | 'splash' | 'sandcastle' | 'fish' | 'cafe' | 'boat' | 'npc';
+  action?: 'rest' | 'shell' | 'skip' | 'splash' | 'sandcastle' | 'fish' | 'cafe' | 'boat' | 'npc' | 'game' | 'ride';
+  /** For `action: 'game'`: the timing game id in `games.ts`. */
+  game?: string;
+  /** While a game is open the camera sits at `eye` and looks at `look`, both in the traveler's frame. */
+  gameView?: {eye: [number, number, number]; look: [number, number, number]};
+  /** How the traveler acts in a game: a sidearm throw (default) or aiming forward, as with a bow. */
+  gesture?: 'throw' | 'aim';
+  /** For `action: 'cafe'`: the order dialog. */
+  menu?: {title: string; prompt: string; items: {name: string; color: string}[]};
   seatY?: number;
   exits?: [number, number][];
   rotation?: number;
@@ -35,6 +45,8 @@ export type Spot = {
 export type World = {
   background: string;
   fog?: string;
+  /** Fog near and far distances; defaults suit Quy Nhon. */
+  fogRange?: [number, number];
   camera: [number, number, number];
   target: [number, number, number];
   spawn: [number, number];
@@ -50,16 +62,21 @@ export type World = {
     solids: Solid[];
     waterDepth(x: number, z: number): number;
     waterLevel: number;
-    surfaceAt?(x: number, z: number): 'sand' | 'wood';
+    surfaceAt?(x: number, z: number): Surface;
   };
   cafeService?: {
     counter: [number, number];
     hold(active: boolean): void;
     offer(amount: number, hand: THREE.Vector3): void;
+    /** Heading the traveler turns to while being served (default π, facing −z). */
+    facing?: number;
   };
   showDice?: (value: 'rolling' | number | null) => void;
-  /** A stone leaves the hand at `from` (world), heading the traveler's way, and skips `count` times. */
-  throwStone?: (count: number, from?: THREE.Vector3, heading?: number) => void;
+  /**
+   * A game action leaves the hand at `from` (world) toward `heading`. `score` comes from the game:
+   * skips for Quy Nhon's stones, height for a ball, a ring for a snowball or arrow.
+   */
+  throwStone?: (score: number, from?: THREE.Vector3, heading?: number) => void;
   speech?: () => {name: string; text: string; anchor: THREE.Object3D} | undefined;
   onVisit?: (spot: Spot) => void;
   onBubble?: (position: THREE.Vector3, text: string) => void;

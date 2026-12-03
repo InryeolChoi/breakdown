@@ -10,7 +10,7 @@ export const destinations = [
 
 export type Destination = typeof destinations[number];
 export type Slug = Destination['slug'];
-export type SceneKey = 'airport' | 'quy-nhon' | 'stay-home';
+export type SceneKey = 'airport' | Destination['sceneKey'];
 
 export const travelPolicy = {
   freeDestination: 'quy-nhon' as Slug,

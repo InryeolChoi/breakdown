@@ -287,7 +287,9 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
         exits: [[-20.5, 10.1], [-19.5, 7.55]], activity: swing.activity,
         vista: {heading: Math.PI + .24, tilt: .25, eye: [0, .34, -.74]} },
       {id: 'shell', label: '조개 줍기', ...shellSpot, radius: 3, action: 'shell'},
-      {id: 'skip', label: '물수제비', ...skipSpot, radius: 3.5, rotation: Math.PI, action: 'skip'},
+      {id: 'skip', label: '물수제비', ...skipSpot, radius: 3.5, rotation: Math.PI, action: 'skip',
+        // Behind the left shoulder, looking out along the throw at the water.
+        gameView: {eye: [1.7, 2.45, -3.9], look: [1.3, waterLevel + .2 - terrainHeight(skipSpot.x, skipSpot.z), 7.5]}},
       {id: 'sandcastle', label: '모래성 쌓기', x: -15.5, z: castle.position.z + .8, radius: 2.6,
         seatY: castleAt + .25, rotation: Math.PI, pose: 'sit', action: 'sandcastle', activity: sand,
         orbit: {yaw: .64, lift: -.61, minTilt: .42},

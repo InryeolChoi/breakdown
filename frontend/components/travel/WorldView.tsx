@@ -9,7 +9,12 @@ const worlds = {
   airport: () => import('./scenes/airport'),
   'quy-nhon': () => import('./scenes/beach'),
   'stay-home': () => import('./scenes/room'),
-};
+  bangkok: () => import('./scenes/bangkok'),
+  'japan-onsen': () => import('./scenes/japan-onsen'),
+  'alps-train': () => import('./scenes/alps-train'),
+  'hong-kong-park': () => import('./scenes/hong-kong-park'),
+  'china-teahouse': () => import('./scenes/china-teahouse'),
+} satisfies Record<SceneKey, () => Promise<unknown>>;
 
 export default function WorldView({scene, low, control, onAction, onSound, onAudioFrame}: {
   scene: SceneKey;
@@ -36,7 +41,8 @@ export default function WorldView({scene, low, control, onAction, onSound, onAud
       try {
         const [{mountWorld}, world] = await Promise.all([import('./scenes/engine'), worlds[scene]()]);
         if (!active) return;
-        const build = scene === 'quy-nhon' && 'prepare' in world
+        // Places with Quaternius travelers load the models first (`prepare`), then build.
+        const build = 'prepare' in world
           ? await world.prepare(new URLSearchParams(location.search).get('avatar'), new URLSearchParams(location.search).get('shading'))
           : world.build;
         if (!active) return;

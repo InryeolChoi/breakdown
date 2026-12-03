@@ -15,8 +15,8 @@
   color: var(--cream);
   font-family: "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
 }
-.travel-app[data-place="quy-nhon"] { background: #add7d5; }
-.travel-app[data-place="quy-nhon"] { overscroll-behavior: none; }
+.travel-app[data-explore] { background: #add7d5; }
+.travel-app[data-explore] { overscroll-behavior: none; }
 .travel-app[data-place="stay-home"] { background: #7b819f; }
 .travel-world, .travel-shade { position: absolute; inset: 0; }
 .travel-world canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
@@ -257,7 +257,7 @@
 .stone-game h2 { margin: 0; font-size: 16px; }
 .stone-game p { font-size: 13px; margin: 8px 0; }
 .stone-meter { position: relative; height: 14px; border-radius: 6px; background: #436878; }
-.stone-meter i { position: absolute; left: 61%; width: 12%; inset-block: 0; background: var(--gold); }
+.stone-meter i { position: absolute; left: calc(var(--sweet, 67%) - 6%); width: 12%; inset-block: 0; background: var(--gold); }
 .stone-meter span { position: absolute; top: -3px; bottom: -3px; width: 3px; background: white; }
 @media (max-width: 760px) {
   .desktop-help { display: none; }
@@ -291,7 +291,7 @@
   .travel-bubble p { max-width: 91px; font-size: 10px; }
 }
 @media (orientation: landscape) and (max-height: 500px) {
-  .travel-app[data-place="quy-nhon"] { height: 100dvh; min-height: 0; }
+  .travel-app[data-explore] { height: 100dvh; min-height: 0; }
   .world-stick { width: 88px; height: 88px; bottom: calc(80px + env(safe-area-inset-bottom)); }
   .world-stick i { width: 38px; height: 38px; left: 24px; top: 24px; }
   .world-actions { bottom: calc(82px + env(safe-area-inset-bottom)); }
@@ -304,7 +304,7 @@
   .boarding-button .rolling, .flight-icon, .travel-bubble { animation: none; }
 }
 
-.travel-app[data-place="quy-nhon"] .travel-shade {
+.travel-app[data-explore] .travel-shade {
   background: linear-gradient(180deg, #183c3c28, transparent 18%, transparent 76%, #1d503117);
 }
 .coast-controls {
@@ -319,7 +319,7 @@
 }
 .coast-controls > div { display: flex; gap: 6px; }
 .coast-controls button { pointer-events: auto; }
-.travel-app[data-place="quy-nhon"] :is(.coast-controls, .bubble-dock) .travel-control,
+.travel-app[data-explore] :is(.coast-controls, .bubble-dock) .travel-control,
 .exploration-action {
   background: #20362ded;
   border-color: #fff1cf63;
@@ -327,7 +327,7 @@
   border-radius: 26px;
   box-shadow: 0 5px 20px #19382923;
 }
-.travel-app[data-place="quy-nhon"] :is(.coast-controls, .bubble-dock) .travel-control:hover,
+.travel-app[data-explore] :is(.coast-controls, .bubble-dock) .travel-control:hover,
 .exploration-action:hover { background: #415643; }
 .coast-arrival {
   pointer-events: none;
@@ -365,10 +365,10 @@
   }
 }
 .travel-app[data-playing="true"] .exploration-action { display: none; }
-.travel-app[data-place="quy-nhon"] .bubble-dock { bottom: 18px; right: 21px; }
-.travel-app[data-place="quy-nhon"] .feedback { bottom: 78px; left: 21px; }
-.travel-app[data-place="quy-nhon"] .stone-game { bottom: 28px; left: 21px; }
-.travel-app[data-place="quy-nhon"] .coast-controls .travel-control { background: #174b4bd4; border-color: #edffff90; }
+.travel-app[data-explore] .bubble-dock { bottom: 18px; right: 21px; }
+.travel-app[data-explore] .feedback { bottom: 78px; left: 21px; }
+.travel-app[data-explore] .stone-game { bottom: 28px; left: 21px; }
+.travel-app[data-explore] .coast-controls .travel-control { background: #174b4bd4; border-color: #edffff90; }
 .coast-key-help {
   position: absolute; left: 22px; bottom: 108px; z-index: 2; margin: 0;
   color: #fffdf0; font-size: 12px; text-shadow: 0 1px 7px #145055;
@@ -402,19 +402,19 @@
 .world-actions button:disabled { opacity: .45; }
 .world-touch-help { position: absolute; top: 75px; left: 50%; translate: -50% 0; margin: 0; padding: 7px 12px; border-radius: 20px; color: #fff8e7; background: #17474dbe; font-size: 11px; white-space: nowrap; pointer-events: none; transition: opacity .8s; }
 .world-touch-controls.is-muted .world-touch-help { opacity: 0; }
-.travel-app[data-place="quy-nhon"] .travel-world canvas { touch-action: none; }
-.travel-app[data-place="quy-nhon"] .bubble-dock {
+.travel-app[data-explore] .travel-world canvas { touch-action: none; }
+.travel-app[data-explore] .bubble-dock {
   left: 50%; right: auto; translate: -50% 0;
   width: min(620px, calc(100vw - 24px));
   bottom: calc(12px + env(safe-area-inset-bottom) + var(--keyboard-offset, 0px));
 }
-.travel-app[data-place="quy-nhon"] .exploration-action { bottom: calc(93px + env(safe-area-inset-bottom)); background: #15494be8; }
+.travel-app[data-explore] .exploration-action { bottom: calc(93px + env(safe-area-inset-bottom)); background: #15494be8; }
 .sr-only { position: absolute!important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 @media (max-width: 760px) {
   .coast-controls { inset: 12px 12px auto; }
   .coast-controls .travel-control { font-size: 11px; padding-inline: 10px; }
-  .travel-app[data-place="quy-nhon"] .bubble-dock { right: 50%; bottom: calc(8px + env(safe-area-inset-bottom) + var(--keyboard-offset, 0px)); }
-  .travel-app[data-place="quy-nhon"] .exploration-action { bottom: calc(104px + env(safe-area-inset-bottom)); }
+  .travel-app[data-explore] .bubble-dock { right: 50%; bottom: calc(8px + env(safe-area-inset-bottom) + var(--keyboard-offset, 0px)); }
+  .travel-app[data-explore] .exploration-action { bottom: calc(104px + env(safe-area-inset-bottom)); }
   .coast-key-help { display: none; }
   .world-stick { width: 108px; height: 108px; bottom: calc(112px + env(safe-area-inset-bottom)); }
   .world-stick i { left: 31px; top: 31px; }
@@ -424,26 +424,26 @@
   .bubble-send-row .travel-primary { min-height: 40px; padding-inline: 9px; font-size: 11px; }
   .bubble-send-row small { display: none; }
   .bubble-composer input { font-size: 16px; }
-  .travel-app[data-place="quy-nhon"] .stone-game { bottom: 62px; left: 13px; }
-  .travel-app[data-place="quy-nhon"] .feedback { bottom: 121px; left: 13px; }
+  .travel-app[data-explore] .stone-game { bottom: 62px; left: 13px; }
+  .travel-app[data-explore] .feedback { bottom: 121px; left: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .coast-arrival { animation-timing-function: steps(1, end); }
 }
 @media (max-width: 760px) {
-  .travel-app[data-place="quy-nhon"] .travel-bubble[data-slot="0"] { --slot: 19%; }
-  .travel-app[data-place="quy-nhon"] .travel-bubble[data-slot="1"] { --slot: 81%; }
-  .travel-app[data-place="quy-nhon"] .travel-bubble[data-slot="2"] { --slot: 23%; top: 39%; }
+  .travel-app[data-explore] .travel-bubble[data-slot="0"] { --slot: 19%; }
+  .travel-app[data-explore] .travel-bubble[data-slot="1"] { --slot: 81%; }
+  .travel-app[data-explore] .travel-bubble[data-slot="2"] { --slot: 23%; top: 39%; }
 }
 @media (pointer: coarse), (max-width: 760px) {
   .world-touch-controls { display: block; }
 }
 @media (max-width: 760px) {
-  .travel-app[data-place="quy-nhon"] { height: 100dvh; min-height: 0; overscroll-behavior: none; }
-  .travel-app[data-place="quy-nhon"] .bubble-dock { left: 50%; right: auto; translate: -50% 0; bottom: calc(8px + env(safe-area-inset-bottom) + var(--keyboard-offset, 0px)); }
+  .travel-app[data-explore] { height: 100dvh; min-height: 0; overscroll-behavior: none; }
+  .travel-app[data-explore] .bubble-dock { left: 50%; right: auto; translate: -50% 0; bottom: calc(8px + env(safe-area-inset-bottom) + var(--keyboard-offset, 0px)); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .travel-app[data-place="quy-nhon"] .travel-bubble { transform: translateX(-50%); }
+  .travel-app[data-explore] .travel-bubble { transform: translateX(-50%); }
 }
 
 .coast-view-toggle {

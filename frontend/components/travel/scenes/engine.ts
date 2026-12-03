@@ -21,8 +21,8 @@ export type SceneControl = {
   showDice(value: 'rolling' | number | null): void;
   blowBubble(text: string): void;
   showBubble(text: string): void;
-  /** `focus: 'stone'` frames the skipping-stone game over the traveler's shoulder. */
-  setGame(open: boolean, focus?: 'stone'): void;
+  /** Opens or closes a game; the spot's `gameView` frames it and its `gesture` sets the motion. */
+  setGame(open: boolean, spot?: Spot): void;
 };
 type Build = (scene: THREE.Scene) => World;
 
@@ -41,7 +41,7 @@ export function mountWorld(
   const speed = 1.83;
   const background = new THREE.Color(world.background);
   scene.background ??= background;
-  if (world.fog) scene.fog = new THREE.Fog(world.fog, exploration ? 34 : 29, exploration ? 145 : 95);
+  if (world.fog) scene.fog = new THREE.Fog(world.fog, ...(world.fogRange ?? (exploration ? [34, 145] : [29, 95])));
   const camera = new THREE.PerspectiveCamera(41, 1, .1, exploration ? 260 : 150);
   const center = new THREE.Vector3(...world.target);
   const offset = new THREE.Vector3(...world.camera).sub(center);
@@ -85,12 +85,13 @@ export function mountWorld(
   };
   let firstPerson = false;
   let vistaYaw = 0, vistaPitch = 0, vistaBlend = 0;
-  // Skipping stones: the follow camera sits straight behind the traveler, so the stone's path hid
-  // behind the head. While the game is open the camera rises behind the left shoulder and looks out
-  // along the throw: the traveler stands at the right of the frame, clear of the game panel at the
-  // bottom left, the throwing arm swings out toward the open side, and the hops cross the middle.
-  let stoneFocus = false, stoneBlend = 0;
+  // Games: the follow camera sits straight behind the traveler, so whatever is thrown flies off
+  // behind the head. While a game is open the camera moves to the spot's `gameView` (for the stone
+  // skip: behind the left shoulder, so the traveler stands at the right of the frame, clear of the
+  // game panel, and the hops cross the middle).
+  let gameSpot: Spot | undefined, stoneBlend = 0;
   const stoneEye = new THREE.Vector3(), stoneLook = new THREE.Vector3(), lookTarget = new THREE.Vector3();
+  let lastGameView: Spot['gameView'];
   let restTime = 0;
   const eye = new THREE.Vector3(), look = new THREE.Vector3(), eyeDirection = new THREE.Vector3();
   const activityRotation = new THREE.Quaternion();
@@ -176,7 +177,8 @@ export function mountWorld(
     }
     const approach = THREE.MathUtils.smoothstep(age, 0, .64);
     body.position.lerpVectors(drink.enter, drink.at, approach);
-    const turn = Math.atan2(Math.sin(Math.PI - body.rotation.y), Math.cos(Math.PI - body.rotation.y));
+    const facing = cafe.facing ?? Math.PI;
+    const turn = Math.atan2(Math.sin(facing - body.rotation.y), Math.cos(facing - body.rotation.y));
     body.rotation.y += turn * .24;
     const sip = THREE.MathUtils.smoothstep(age, 1.65, 2.05) * (1 - THREE.MathUtils.smoothstep(age, 2.43, 2.86));
     const staffReach = THREE.MathUtils.smoothstep(age, .48, 1.07) * (1 - THREE.MathUtils.smoothstep(age, 1.32, 1.78));
@@ -807,8 +809,7 @@ export function mountWorld(
       motion = motionState({depth: nextDepth, swimming, verticalSpeed, airborne: vertical.airborne, landing, speed: actualSpeed, runThreshold: world.createTraveler ? 2.65 : undefined});
       if (landed) {
         if (nextDepth > .09) shoreEffects?.burst(time, body.position.x, body.position.z, body.rotation.y, .47);
-        world.onSound?.(nextDepth > .09 ? 'footstep-water' : exploration?.surfaceAt?.(x, z) === 'wood' ?
-          'footstep-wood' : 'footstep-sand', body.position);
+        world.onSound?.(nextDepth > .09 ? 'footstep-water' : `footstep-${exploration?.surfaceAt?.(x, z) ?? 'sand'}`, body.position);
       }
       if (enteredSwim) {
         shoreEffects?.burst(time, body.position.x, body.position.z, body.rotation.y, .37);
@@ -843,7 +844,7 @@ export function mountWorld(
           const side = Math.floor(gaitPhase * 2) % 2 ? -1 : 1;
           stepPoint.set(side * .123, 0, cycle * .27).applyQuaternion(body.quaternion).add(body.position);
           const wet = nextDepth > .065;
-          const kind = wet ? 'footstep-water' : exploration?.surfaceAt?.(x, z) === 'wood' ? 'footstep-wood' : 'footstep-sand';
+          const kind = wet ? 'footstep-water' as const : `footstep-${exploration?.surfaceAt?.(x, z) ?? 'sand'}` as const;
           world.onSound?.(kind, stepPoint);
           if (wet) shoreEffects?.burst(time, stepPoint.x, stepPoint.z, body.rotation.y, .2 + nextDepth * .25);
         }
@@ -971,14 +972,14 @@ export function mountWorld(
         camera.position.lerp(eye, vistaBlend);
         camera.lookAt(projected.copy(follow).lerp(look, vistaBlend));
       } else {
-        stoneBlend = reduced.matches ? Number(stoneFocus && character.inGame) :
-          THREE.MathUtils.damp(stoneBlend, Number(stoneFocus && character.inGame), 4, dt);
+        const framing = character.inGame ? gameSpot?.gameView : undefined;
+        stoneBlend = reduced.matches ? Number(!!framing) : THREE.MathUtils.damp(stoneBlend, Number(!!framing), 4, dt);
+        if (framing) lastGameView = framing;
         lookTarget.copy(follow);
-        if (stoneBlend > .001) {
+        if (stoneBlend > .001 && lastGameView) {
           // The traveler faces local +Z; +X is its left side.
-          stoneEye.set(1.7, 2.45, -3.9).applyQuaternion(body.quaternion).add(body.position);
-          stoneLook.set(1.3, 0, 7.5).applyQuaternion(body.quaternion).add(body.position);
-          stoneLook.y = exploration.waterLevel + .2;
+          stoneEye.set(...lastGameView.eye).applyQuaternion(body.quaternion).add(body.position);
+          stoneLook.set(...lastGameView.look).applyQuaternion(body.quaternion).add(body.position);
           camera.position.lerp(stoneEye, stoneBlend);
           lookTarget.lerp(stoneLook, stoneBlend);
         }
@@ -1012,7 +1013,7 @@ export function mountWorld(
         }
       }
       if (!candidate && character.canInteract && !inputLocked && depth >= .16) candidate = {id: 'splash', label: '물장구', x: body.position.x, z: body.position.z, action: 'splash'};
-      const actionLabel = character.rest ? (activity?.act || character.rest.spot.action === 'boat' ? activity?.hint() ?? '일어나기' : '일어나기') : candidate?.label ?? '';
+      const actionLabel = character.rest ? (activity?.act || character.rest.spot.action === 'boat' || character.rest.spot.action === 'ride' ? activity?.hint() ?? '일어나기' : '일어나기') : candidate?.label ?? '';
       nearby = candidate;
       if (prompt && prompt.textContent !== actionLabel) {
         prompt.hidden = !actionLabel;
@@ -1093,17 +1094,35 @@ export function mountWorld(
     renderer.render(scene, camera);
     if (!host.hasAttribute('data-rendered')) host.setAttribute('data-rendered', '');
   });
+  // Development only: browser checks place the traveler next to an activity instead of steering
+  // there by keys. Not present in production builds.
+  if (process.env.NODE_ENV === 'development' && exploration) {
+    (host as HTMLElement & {travelTest?: unknown}).travelTest = {
+      teleport(x: number, z: number, heading?: number) {
+        stand();
+        clearMotion();
+        body.position.set(x, exploration.elevation(x, z), z);
+        if (heading !== undefined) body.rotation.y = heading;
+      },
+      spots: () => world.spots.map(({id, x, z, label}) => ({id, x, z, label})),
+    };
+  }
   return {
     visit,
     serveDrink,
     throwStone(count: number) {
+      // Aiming games (a bow, a camera) act at once from chest height, without the sidearm throw.
+      if (gameSpot?.gesture === 'aim') {
+        world.throwStone?.(count, new THREE.Vector3(0, 1.4, .35).applyQuaternion(body.quaternion).add(body.position), body.rotation.y);
+        return;
+      }
       stoneQueue.push(count);
     },
     showDice(value: 'rolling' | number | null) { world.showDice?.(value); },
     blowBubble,
     showBubble,
-    setGame(open: boolean, focus?: 'stone') {
-      stoneFocus = open && focus === 'stone';
+    setGame(open: boolean, spot?: Spot) {
+      gameSpot = open ? spot : undefined;
       if (open) { stand(); clearMotion(); }
       keys.clear();
       character.setGame(open);

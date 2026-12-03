@@ -75,13 +75,14 @@ export const travelApi = {
   async logout() { const store = read(); store.member = null; write(store); },
   async destinations() { return destinations; },
   async destination(slug: Slug) { return destination(slug); },
-  async roll({testOutcome}: {testOutcome?: 'beach' | 'home'} = {}): Promise<TravelSession> {
+  /** `testOutcome` is a development preview only: 'beach' is Quy Nhon, 'home' the cancelled flight, a slug that place. */
+  async roll({testOutcome}: {testOutcome?: 'beach' | 'home' | Slug} = {}): Promise<TravelSession> {
     const store = read();
     const eligible = destinations.filter(item => travelPolicy.available.includes(item.slug) &&
       item.slug !== 'stay-home' && (store.member || item.slug === travelPolicy.freeDestination));
     const cancelled = testOutcome === 'home' || (!testOutcome && Math.random() < travelPolicy.cancellationChance);
     const selected = cancelled ? destination('stay-home') :
-      testOutcome === 'beach' ? destination('quy-nhon') : eligible[Math.floor(Math.random() * eligible.length)];
+      testOutcome === 'beach' ? destination('quy-nhon') : testOutcome ? destination(testOutcome) : eligible[Math.floor(Math.random() * eligible.length)];
     if (!selected) throw new ApiError(409, 'NO_DESTINATION', '지금 출발할 수 있는 여행지가 없어요.');
     const result: TravelSession = {
       sessionId: crypto.randomUUID(),
