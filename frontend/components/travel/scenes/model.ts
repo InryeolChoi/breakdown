@@ -1,4 +1,19 @@
 import * as THREE from 'three';
+import type {CoastTravelerFactory} from './quaternius-traveler';
+import type {Solid} from './character-collision';
+
+export type WorldSound = 'footstep-sand' | 'footstep-wood' | 'footstep-water' | 'splash' | 'swim' | 'bubble' | 'hammock' | 'sand-work';
+
+export type RestActivity = {
+  progress?: () => number;
+  hint: () => string;
+  anchor?: THREE.Object3D;
+  update?: (input: THREE.Vector3, elapsed: number, dt: number, reduced: boolean) => void;
+  pose?: (elapsed: number) => {amount: number; pour: boolean};
+  act?: (elapsed: number) => void;
+  canLeave?: () => boolean;
+  leave?: () => void;
+};
 
 export type Spot = {
   id: string;
@@ -7,9 +22,15 @@ export type Spot = {
   z: number;
   height?: number;
   pose?: 'sit' | 'lie' | 'blanket';
+  action?: 'rest' | 'shell' | 'skip' | 'splash' | 'sandcastle' | 'fish' | 'cafe' | 'boat' | 'npc';
   seatY?: number;
+  exits?: [number, number][];
   rotation?: number;
   feedback?: string;
+  radius?: number;
+  orbit?: {yaw: number; lift: number; minTilt: number};
+  vista?: {heading: number; tilt: number; eye: [number, number, number]; firstPerson?: boolean};
+  activity?: RestActivity;
 };
 export type World = {
   background: string;
@@ -20,10 +41,35 @@ export type World = {
   bounds: [number, number, number, number];
   blocks: [number, number, number, number][];
   spots: Spot[];
+  createTraveler?: CoastTravelerFactory;
+  guestStates?: () => string[];
+  exploration?: {
+    elevation(x: number, z: number): number;
+    allows(x: number, z: number): boolean;
+    surfaces: THREE.Mesh[];
+    solids: Solid[];
+    waterDepth(x: number, z: number): number;
+    waterLevel: number;
+    surfaceAt?(x: number, z: number): 'sand' | 'wood';
+  };
+  cafeService?: {
+    counter: [number, number];
+    hold(active: boolean): void;
+    offer(amount: number, hand: THREE.Vector3): void;
+  };
   showDice?: (value: 'rolling' | number | null) => void;
-  throwStone?: (count: number) => void;
+  /** A stone leaves the hand at `from` (world), heading the traveler's way, and skips `count` times. */
+  throwStone?: (count: number, from?: THREE.Vector3, heading?: number) => void;
+  speech?: () => {name: string; text: string; anchor: THREE.Object3D} | undefined;
   onVisit?: (spot: Spot) => void;
-  animate?: (time: number, reduced: boolean) => void;
+  onBubble?: (position: THREE.Vector3, text: string) => void;
+  onSound?: (kind: WorldSound, position: THREE.Vector3) => void;
+  onWake?: (x: number, z: number, heading: number) => void;
+  /** A small splash on the sea surface, such as a skipping stone touching down. */
+  onSplash?: (x: number, z: number, heading: number, strength: number) => void;
+  onAudioFrame?: (position: THREE.Vector3, forward: THREE.Vector3, waterDepth: number) => void;
+  animate?: (time: number, reduced: boolean, activeSpot: string | undefined, traveler: THREE.Vector3) => void;
+  setLowQuality?(low: boolean): void;
 };
 
 export function box(parent: THREE.Object3D, color: string, w: number, h: number, d: number,

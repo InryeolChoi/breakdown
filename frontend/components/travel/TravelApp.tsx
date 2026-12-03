@@ -6,7 +6,7 @@ import {destinations, travelPolicy, type SceneKey} from './catalog';
 import {travelApi, type Member, type TravelSession} from './mock-api';
 import {startAmbience} from './ambience';
 import {type SceneControl} from './scenes/engine';
-import {type Spot} from './scenes/model';
+import {type Spot, type WorldSound} from './scenes/model';
 import WorldView from './WorldView';
 import TravelBubbles, {TravelDialog} from './TravelBubbles';
 import StoneGame from './StoneGame';
@@ -26,6 +26,7 @@ export default function TravelApp() {
   const [trip, setTrip] = useState<TravelSession>();
   const [member, setMember] = useState<Member | null>(null);
   const [account, setAccount] = useState<'signup' | 'login' | 'profile'>();
+  const [cafeMenu, setCafeMenu] = useState<string>();
   const [board, setBoard] = useState(false);
   const [settings, setSettings] = useState(false);
   const [sound, setSound] = useState(false);
@@ -89,6 +90,15 @@ export default function TravelApp() {
     return () => clearTimeout(timer);
   }, [feedback]);
 
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => document.documentElement.style.setProperty('--keyboard-offset',
+      `${Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)}px`);
+    update(); viewport.addEventListener('resize', update); viewport.addEventListener('scroll', update);
+    return () => { viewport.removeEventListener('resize', update); viewport.removeEventListener('scroll', update); document.documentElement.style.removeProperty('--keyboard-offset'); };
+  }, []);
+
   function toggleSound() {
     if (!sound) {
       try { audio.current = startAmbience(scene); }
@@ -100,6 +110,12 @@ export default function TravelApp() {
     try { localStorage.setItem('breakdoze-low', String(!low)); }
     catch { /* The setting still applies for the current visit. */ }
     setLow(!low);
+  }
+  function playWorldSound(kind: WorldSound, position: [number, number, number]) {
+    audio.current?.play(kind, position);
+  }
+  function updateWorldAudio(position: [number, number, number], forward: [number, number, number], depth: number) {
+    audio.current?.update(position, forward, depth);
   }
 
   async function roll() {
@@ -138,6 +154,7 @@ export default function TravelApp() {
       control.current?.showDice(null);
       setTrip(undefined);
       setFeedback('');
+      setCafeMenu(undefined);
       setActivity(undefined);
       setStage('airport');
     } catch (error) { setNotice((error as Error).message); }
@@ -146,19 +163,48 @@ export default function TravelApp() {
 
   function action(spot: Spot) {
     if (spot.id === 'roll') { void roll(); return; }
-    if (spot.id === 'skip') setActivity('stone');
+    if (spot.action === 'npc') {
+      setFeedback('');
+      return;
+    }
+    if (spot.action === 'cafe') {
+      setFeedback('');
+      setCafeMenu(spot.feedback ?? '어떤 음료를 드릴까요?');
+      return;
+    }
+    if (spot.id === 'skip') { control.current?.setGame(true, 'stone'); setActivity('stone'); }
     else if (spot.id === 'plane') setActivity('plane');
-    else setFeedback(spot.feedback ?? (spot.id === 'blanket' ? '이불 속에서 잠깐 쉬어요.' : '이대로 잠시 쉬어도 좋아요.'));
+    else setFeedback(spot.feedback ?? (spot.action === 'splash' ? '시원한 물을 튀겨봐요.' : spot.feedback ?? (spot.id === 'blanket' ? '이불 속에서 잠깐 쉬어요.' : '이대로 잠시 쉬어도 좋아요.')));
   }
+
+  function closeStone() {
+    control.current?.setGame(false);
+    setActivity(undefined);
+  }
+
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && activity === 'stone' && !(event.target instanceof HTMLElement && event.target.closest('dialog'))) closeStone();
+    };
+    window.addEventListener('keydown', handle);
+    return () => window.removeEventListener('keydown', handle);
+  }, [activity]);
 
   if (activity === 'plane') return <PaperPlane onExit={() => setActivity(undefined)}/>;
   const beach = scene === 'quy-nhon';
   const arrived = stage === 'arrived';
   const cancelled = trip?.outcome === 'STAY_HOME';
-  return <main className="travel-app" data-place={scene}>
-    <WorldView key={scene} scene={scene} low={low} control={control} onAction={action}/>
+  return <main className="travel-app" data-place={scene} data-playing={activity === 'stone'}>
+    <WorldView key={scene} scene={scene} low={low} control={control} onAction={action}
+      onSound={playWorldSound} onAudioFrame={updateWorldAudio}/>
     <div className="travel-shade" aria-hidden="true"/>
-    <header className="travel-header">
+    {beach ? <nav className="coast-controls" aria-label="여행 설정">
+      <button className="travel-control coast-return" disabled={leaving} onClick={returnToAirport}>‹ 공항으로 돌아가기</button>
+      <div>
+        <button className="travel-control" aria-pressed={sound} onClick={toggleSound}>{sound ? '소리 끄기' : '소리 켜기'}</button>
+        <button className="travel-control" onClick={() => setSettings(true)}>설정</button>
+      </div>
+    </nav> : <header className="travel-header">
       <div className="travel-brand"><span aria-hidden="true">✈</span><div><strong>Breakdoze</strong><small>히든라운지</small></div></div>
       <nav aria-label="여행 설정">
         <button className="travel-control sound-control" aria-pressed={sound} onClick={toggleSound}>{sound ? '소리 끄기' : '소리 켜기'}</button>
@@ -167,7 +213,7 @@ export default function TravelApp() {
           <><button className="travel-control" onClick={() => setAccount('login')}>로그인</button>
             <button className="travel-control signup-control" onClick={() => setAccount('signup')}>회원가입</button></>}
       </nav>
-    </header>
+    </header>}
 
     {!arrived && <section className="airport-intro" aria-label="히든라운지 국제공항">
       <p className="airport-location">히든라운지 국제공항</p>
@@ -197,25 +243,31 @@ export default function TravelApp() {
       <small>항공권 없이 여기서 바로 출발할 수 있어요.</small>
     </div>}
 
-    {arrived && <section className="destination-heading">
-      <div><p>{trip?.destination.code} <span>도착</span></p><h1>{beach ? '꾸이년 해변' : '내 방에 콕!'}</h1>
-        <small>{beach ? '베트남 꾸이년' : '창밖에 조용히 비가 내려요.'}</small></div>
+    {beach && <div className="coast-arrival">
+      <p>베트남 꾸이년</p>
+      <h1>꾸이년 해변</h1>
+      <small>야자수 사이로 난 길을 따라 걸어보세요.</small>
+    </div>}
+    {beach && <p className="coast-key-help">WASD 이동 · Shift 달리기 · Space 점프 · E 행동 · Q 보조</p>}
+    {arrived && !beach && <section className="destination-heading">
+      <div><p>{trip?.destination.code} <span>도착</span></p><h1>내 방에 콕!</h1>
+        <small>창밖에 조용히 비가 내려요.</small></div>
       <button className="travel-control" disabled={leaving} onClick={returnToAirport}>↶ 공항으로 돌아가기</button>
     </section>}
 
     {arrived && trip && <>
-      <div className="activity-dock" aria-label="여행지에서 할 수 있는 일">
-        {(beach ? [['walk', '해변 산책'], ['hammock', '해먹에 눕기'], ['shell', '조개 줍기'], ['skip', '물수제비']] :
-          [['bed', '침대에 눕기'], ['window', '창밖 바라보기'], ['blanket', '이불 뒤집어쓰기'], ['plane', '종이비행기']])
+      {!beach && <div className="activity-dock" aria-label="여행지에서 할 수 있는 일">
+        {[['bed', '침대에 눕기'], ['window', '창밖 바라보기'], ['blanket', '이불 뒤집어쓰기'], ['plane', '종이비행기']]
           .map(([id, label]) => <button className="travel-control" key={id} onClick={() => control.current?.visit(id)}>{label}</button>)}
-      </div>
-      <TravelBubbles key={scene} slug={trip.destination.slug} member={!!member} onJoin={() => setAccount('signup')}/>
+      </div>}
+      <TravelBubbles key={scene} slug={trip.destination.slug} member={!!member} onJoin={() => setAccount('signup')}
+        onBubble={text => control.current?.blowBubble(text)} onGuestBubble={text => control.current?.showBubble(text)} spatial={beach}/>
     </>}
 
-    <div className="travel-help"><span><span className="desktop-help">바닥 클릭 · WASD / ↑↓←→ 이동</span><span className="touch-help">바닥 터치로 이동</span></span><span>드래그로 시점 돌리기</span></div>
+    {!beach && <div className="travel-help"><span><span className="desktop-help">바닥 클릭 · WASD / ↑↓←→ 이동</span><span className="touch-help">바닥 터치로 이동</span></span><span>드래그로 시점 돌리기</span></div>}
     {feedback && !activity && <div className="feedback travel-notice" role="status">{feedback}</div>}
     {notice && <div className="feedback travel-notice error" role="alert">{notice} <button className="travel-control" onClick={() => setNotice('')}>닫기</button></div>}
-    {activity === 'stone' && <StoneGame onThrow={count => control.current?.throwStone(count)} onClose={() => setActivity(undefined)}/>}
+    {activity === 'stone' && <StoneGame onThrow={count => control.current?.throwStone(count)} onClose={closeStone}/>}
 
     {stage === 'ticket' && trip && <TravelDialog title={cancelled ? '항공편 결항' : '탑승권 발급 완료'} onClose={() => void returnToAirport()}>
       <div className="travel-ticket" data-cancelled={cancelled}>
@@ -234,11 +286,35 @@ export default function TravelApp() {
       <button className="travel-control" onClick={() => setStage('arrived')}>연출 건너뛰기</button>
     </div>}
 
+    {cafeMenu && <TravelDialog title="해변 카페" onClose={() => setCafeMenu(undefined)}>
+      <div className="travel-form cafe-menu">
+        <p>{cafeMenu}</p>
+        {[
+          {name: '망고 주스', color: '#f1a53e'},
+          {name: '코코넛 워터', color: '#c2dfae'},
+          {name: '아이스 연꽃차', color: '#c48c56'},
+        ].map(drink => <button key={drink.name} className="travel-control" onClick={() => {
+          setCafeMenu(undefined);
+          if (!control.current?.serveDrink(drink.color, () => setFeedback(`${drink.name}를 받아 한 모금 마셨어요.`)))
+            setFeedback('창가 쪽으로 한 걸음 다가가 주문해 보세요.');
+        }}>{drink.name}</button>)}
+      </div>
+    </TravelDialog>}
+
     {settings && <TravelDialog title="여행 설정" onClose={() => setSettings(false)}>
       <div className="travel-settings">
         <label><input type="checkbox" checked={sound} onChange={toggleSound}/> 환경음</label>
         <label><input type="checkbox" checked={low} onChange={toggleGraphics}/> 저사양 그래픽</label>
-        <p>바닥을 클릭하거나 터치해 걸어요. 드래그하면 시점이 돌아가요. PC에서는 WASD, 방향키, 마우스 휠로도 조작할 수 있어요.</p>
+        <p>PC: WASD 이동, Space 점프, E 행동, Q 보조 행동, 마우스 드래그와 휠로 시점을 조절해요. 바닥 클릭 이동도 돼요.</p>
+        {beach && <>
+          <p>휴대폰: 왼쪽 조이스틱으로 걷고 오른쪽 화면을 드래그해 둘러봐요. 점프와 행동 버튼은 오른쪽 아래에 있어요. 두 손가락으로 확대할 수 있어요.</p>
+          <p><a href="/travel/quy-nhon/SOURCES.md" target="_blank" rel="noreferrer">파도와 바람 녹음 출처</a></p>
+          <div className="travel-button-row">
+            <button className="travel-control" onClick={() => { setSettings(false); setAccount(member ? 'profile' : 'login'); }}>
+              {member ? '체험 계정' : '로그인'}
+            </button>
+          </div>
+        </>}
       </div>
     </TravelDialog>}
 

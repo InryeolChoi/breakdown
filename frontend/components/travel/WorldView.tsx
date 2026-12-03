@@ -2,7 +2,7 @@
 
 import {useEffect, useRef, useState, type RefObject} from 'react';
 import {type SceneControl} from './scenes/engine';
-import {type Spot} from './scenes/model';
+import {type Spot, type WorldSound} from './scenes/model';
 import {type SceneKey} from './catalog';
 
 const worlds = {
@@ -11,15 +11,21 @@ const worlds = {
   'stay-home': () => import('./scenes/room'),
 };
 
-export default function WorldView({scene, low, control, onAction}: {
+export default function WorldView({scene, low, control, onAction, onSound, onAudioFrame}: {
   scene: SceneKey;
   low: boolean;
   control: RefObject<SceneControl | null>;
   onAction: (spot: Spot) => void;
+  onSound?: (kind: WorldSound, position: [number, number, number]) => void;
+  onAudioFrame?: (position: [number, number, number], forward: [number, number, number], waterDepth: number) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const action = useRef(onAction);
   useEffect(() => { action.current = onAction; }, [onAction]);
+  const sound = useRef(onSound);
+  useEffect(() => { sound.current = onSound; }, [onSound]);
+  const audioFrame = useRef(onAudioFrame);
+  useEffect(() => { audioFrame.current = onAudioFrame; }, [onAudioFrame]);
   const [revision, setRevision] = useState(0);
   const [message, setMessage] = useState('3D 공간을 여는 중…');
   useEffect(() => {
@@ -28,9 +34,15 @@ export default function WorldView({scene, low, control, onAction}: {
     let mounted: ReturnType<typeof import('./scenes/engine').mountWorld> | undefined;
     async function load() {
       try {
-        const [{mountWorld}, {build}] = await Promise.all([import('./scenes/engine'), worlds[scene]()]);
+        const [{mountWorld}, world] = await Promise.all([import('./scenes/engine'), worlds[scene]()]);
         if (!active) return;
-        mounted = mountWorld(node, build, low, spot => action.current(spot), setMessage);
+        const build = scene === 'quy-nhon' && 'prepare' in world
+          ? await world.prepare(new URLSearchParams(location.search).get('avatar'), new URLSearchParams(location.search).get('shading'))
+          : world.build;
+        if (!active) return;
+        mounted = mountWorld(node, build, low, spot => action.current(spot), setMessage,
+          (kind, position) => sound.current?.(kind, [position.x, position.y, position.z]),
+          (position, forward, waterDepth) => audioFrame.current?.([position.x, position.y, position.z], [forward.x, forward.y, forward.z], waterDepth));
         control.current = mounted;
         setMessage('');
       } catch (error) {
