@@ -7,10 +7,9 @@ type Check = {slug: string; scene: string; arrival: string; to: [number, number,
 
 const checks: Check[] = [
   {slug: 'bangkok', scene: 'bangkok', arrival: '루프탑 리조트', to: [-5.4, -.1, Math.PI], prompt: '선베드에 눕기', state: 'lying', leave: true},
-  {slug: 'japan-onsen', scene: 'japan-onsen', arrival: '눈 내리는 노천온천', to: [7.2, -1.3, 2.3], prompt: '온천에 몸 담그기', state: 'sitting', leave: true},
-  {slug: 'alps-train', scene: 'alps-train', arrival: '파노라마 열차', to: [0, -10.65, 0], prompt: '창가 자리에 앉기', state: 'sitting', leave: true},
+  {slug: 'japan-onsen', scene: 'japan-onsen', arrival: '눈 내리는 노천온천', to: [5.4, 3.2, .8], prompt: '온천에 몸 담그기', state: 'sitting', leave: true},
+  {slug: 'greek-island', scene: 'greek-island', arrival: '칼데라 절벽 마을', to: [-7.3, -1.9, Math.PI], prompt: '선베드에 눕기', state: 'lying', leave: true},
   {slug: 'hong-kong-park', scene: 'hong-kong-park', arrival: '바닷가 놀이동산', to: [-2.9 + 1, -6, -Math.PI / 2], prompt: '벤치에 앉아 구경하기', state: 'sitting', leave: true},
-  {slug: 'china-teahouse', scene: 'china-teahouse', arrival: '대숲 찻집', to: [14, 10.2, Math.PI], prompt: '물레로 도자기 빚기', state: 'sitting', leave: true},
 ];
 
 async function arrive(page: Page, slug: string, scene: string) {

@@ -24,20 +24,8 @@ export const games: Record<string, TimingRound> = {
     after: (ring, left) => `${ring === 5 ? '한가운데' : `${6 - ring}번째 원`}에 맞았어요. ${left}번 더 던질 수 있어요.`,
     done: scores => `세 번 던져 ${scores.reduce((sum, n) => sum + n, 0)}점이에요.`,
   },
-  tea: {
-    title: '차 따르기', hint: '찻잔이 알맞게 찰 때 주전자를 세워 보세요.', action: '따르기 멈추기', intro: '찻잔 세 개에 차를 따라요.', tries: 3,
-    pace: 520, score: power => Math.round(power * 100),
-    after: (fill, left) => `${fill < 55 ? '조금 모자라요' : fill > 88 ? '넘칠 뻔했어요' : '알맞게 찼어요'} (${fill}%). ${left}잔 남았어요.`,
-    done: scores => `알맞게 따른 잔은 ${scores.filter(fill => fill >= 55 && fill <= 88).length}잔이에요.`,
-  },
-  archery: {
-    title: '활쏘기', hint: '표시가 금빛 구간에 들어오면 시위를 놓으세요.', action: '활 쏘기', intro: '화살 세 대가 있어요.', tries: 3,
-    sweet: .5, pace: 290, score: power => closeness(power, .5, 10, 22),
-    after: (points, left) => `${points}점. ${left}대 남았어요.`,
-    done: scores => `세 대 합계 ${scores.reduce((sum, n) => sum + n, 0)}점이에요.`,
-  },
   photo: {
-    title: '풍경 사진', hint: '봉우리가 창 가운데 올 때 셔터를 눌러 보세요.', action: '사진 찍기', intro: '필름이 세 장 남았어요.', tries: 3,
+    title: '풍경 사진', hint: '유람선이 화면 가운데 올 때 셔터를 눌러 보세요.', action: '사진 찍기', intro: '필름이 세 장 남았어요.', tries: 3,
     sweet: .5, pace: 610, score: power => closeness(power, .5, 5, 12),
     after: (stars, left) => `${'★'.repeat(stars)}${'☆'.repeat(5 - stars)} 사진이에요. ${left}장 남았어요.`,
     done: scores => `가장 잘 나온 사진은 별 ${Math.max(...scores)}개예요.`,

@@ -4,7 +4,7 @@ import type {Solid} from './character-collision';
 
 export type Surface = 'sand' | 'wood' | 'stone' | 'snow';
 export type WorldSound = `footstep-${Surface}` | 'footstep-water' | 'splash' | 'swim' | 'bubble' | 'hammock' | 'sand-work' |
-  'bell' | 'knock' | 'pour' | 'bow' | 'thud' | 'shutter' | 'rail' | 'tunnel-in' | 'tunnel-out' | 'ride-start' | 'ride-clank' | 'cheer';
+  'bell' | 'knock' | 'shutter' | 'ride-start' | 'ride-clank' | 'cheer';
 
 export type RestActivity = {
   progress?: () => number;

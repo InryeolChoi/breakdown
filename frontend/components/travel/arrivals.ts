@@ -11,10 +11,8 @@ export const arrivals: Partial<Record<SceneKey, Arrival>> = {
     ticket: '구름 높이의 수영장과 황금빛 스카이라인이 기다려요.', flight: '방콕으로 가는 중', cafe: '스카이 바'},
   'japan-onsen': {region: '일본 산골', title: '눈 내리는 노천온천', welcome: '눈 덮인 돌길을 따라 김이 오르는 탕으로 가 보세요.',
     ticket: '함박눈과 따뜻한 온천물이 기다려요.', flight: '눈 내리는 산골로 가는 중', cafe: '여관 찻방'},
-  'alps-train': {region: '스위스 알프스', title: '파노라마 열차', welcome: '객차를 걸어 다니다 창가에 앉아 풍경을 보세요.',
-    ticket: '빙하와 호수 사이를 달리는 열차가 기다려요.', flight: '알프스로 가는 중', cafe: '파노라마 카페'},
+  'greek-island': {region: '그리스 산토리니', title: '칼데라 절벽 마을', welcome: '하얀 계단을 따라 바다 위 수영장으로 내려가 보세요.',
+    ticket: '하얀 마을과 짙푸른 칼데라 바다가 기다려요.', flight: '산토리니로 가는 중', cafe: '절벽 카페'},
   'hong-kong-park': {region: '홍콩', title: '바닷가 놀이동산', welcome: '롤러코스터와 바이킹이 손님을 기다려요.',
     ticket: '항구가 내려다보이는 놀이기구가 기다려요.', flight: '홍콩으로 가는 중', cafe: '버블티 가판대'},
-  'china-teahouse': {region: '중국 항저우', title: '대숲 찻집', welcome: '연못을 건너 찻집 마루에 앉아 보세요.',
-    ticket: '대나무 숲과 따뜻한 차 한 잔이 기다려요.', flight: '찻집으로 가는 중', cafe: '찻집'},
 };

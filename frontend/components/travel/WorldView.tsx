@@ -11,9 +11,8 @@ const worlds = {
   'stay-home': () => import('./scenes/room'),
   bangkok: () => import('./scenes/bangkok'),
   'japan-onsen': () => import('./scenes/japan-onsen'),
-  'alps-train': () => import('./scenes/alps-train'),
+  'greek-island': () => import('./scenes/greek-island'),
   'hong-kong-park': () => import('./scenes/hong-kong-park'),
-  'china-teahouse': () => import('./scenes/china-teahouse'),
 } satisfies Record<SceneKey, () => Promise<unknown>>;
 
 export default function WorldView({scene, low, control, onAction, onSound, onAudioFrame}: {

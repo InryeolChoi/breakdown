@@ -79,9 +79,8 @@ export function startAmbience(scene: SceneKey): Ambience {
   const beds: Partial<Record<SceneKey, Parameters<typeof ambientNoise>[]>> = {
     bangkok: [['wind', [0, 2, 0], 85, 'lowpass', 320, .11], ['waves', [-2, 0, -8], 16, 'bandpass', 1500, .07], ['leaves', [0, -30, -80], 200, 'lowpass', 220, .1]],
     'japan-onsen': [['wind', [0, 2, 0], 85, 'lowpass', 900, .085], ['waves', [10, 0, -3], 14, 'bandpass', 2600, .09], ['waves', [13.4, .6, -3.4], 6, 'highpass', 3800, .05]],
-    'alps-train': [['wind', [0, 2, 0], 85, 'lowpass', 140, .3], ['wind', [0, 2, 0], 85, 'bandpass', 900, .035], ['waves', [0, 0, 15], 10, 'lowpass', 1800, .08]],
+    'greek-island': [['wind', [0, 2, 0], 85, 'lowpass', 700, .09], ['waves', [0, -60, -60], 200, 'lowpass', 520, .09], ['waves', [7, -2.4, -3], 12, 'bandpass', 2000, .05]],
     'hong-kong-park': [['wind', [0, 2, 0], 85, 'lowpass', 1800, .05], ['leaves', [0, 0, 2], 40, 'bandpass', 650, .07], ['waves', [0, -1, -24], 30, 'lowpass', 900, .1]],
-    'china-teahouse': [['wind', [0, 2, 0], 85, 'lowpass', 2200, .05], ['leaves', [-19, 3, 0], 22, 'highpass', 2800, .05], ['waves', [3, 0, 3], 12, 'bandpass', 2100, .06]],
   };
   for (const bed of beds[scene] ?? []) ambientNoise(...bed);
   let ocean: ReturnType<typeof ambientNoise> | undefined;
@@ -107,9 +106,9 @@ export function startAmbience(scene: SceneKey): Ambience {
     oscillator.start(start); oscillator.stop(start + duration + .02);
   }
   const every = (ms: number, run: () => void) => timers.push(setInterval(() => { if (!stopped && context.state !== 'closed') run(); }, ms));
-  // Occasional voices of each place: birds over the city or garden, the onsen's bamboo knocker,
+  // Occasional voices of each place: birds over the city or the cliff, the onsen's bamboo knocker,
   // the park's ride bells.
-  if (scene === 'bangkok' || scene === 'china-teahouse') every(scene === 'bangkok' ? 9700 : 6300, () => {
+  if (scene === 'bangkok' || scene === 'greek-island') every(scene === 'bangkok' ? 9700 : 7100, () => {
     const at: [number, number, number] = [-12 + Math.random() * 24, 5, -14 + Math.random() * 20];
     tone(at, 'sine', 2100 + Math.random() * 500, 3000, .02, .12, 40);
     setTimeout(() => tone(at, 'sine', 2600, 1900, .018, .16, 40), 160);
@@ -175,13 +174,7 @@ export function startAmbience(scene: SceneKey): Ambience {
     'footstep-snow': point => burst(point, 'lowpass', 900, .1, .17),
     bell: point => { tone(point, 'sine', 523, 520, .12, 2.6, 40); tone(point, 'sine', 1318, 1310, .04, 1.6, 40); },
     knock: point => tone(point, 'triangle', 380, 240, .1, .2, 20),
-    pour: point => burst(point, 'bandpass', 2400, .07, 1.2, 8),
-    bow: point => { tone(point, 'triangle', 220, 140, .08, .25, 16); burst(point, 'highpass', 3000, .04, .3, 16); },
-    thud: point => { tone(point, 'sine', 140, 70, .12, .18, 30); burst(point, 'lowpass', 600, .08, .12, 30); },
     shutter: point => { burst(point, 'highpass', 4000, .06, .04, 6); setTimeout(() => burst(point, 'highpass', 3000, .05, .05, 6), 70); },
-    rail: point => { tone(point, 'square', 95, 70, .05, .07, 12); setTimeout(() => tone(point, 'square', 90, 66, .045, .07, 12), 130); },
-    'tunnel-in': point => burst(point, 'lowpass', 300, .2, 1.4, 40),
-    'tunnel-out': point => burst(point, 'lowpass', 1200, .1, .9, 40),
     'ride-start': point => [0, 1].forEach(i => setTimeout(() => tone(point, 'square', 880, 870, .03, .25, 40), i * 320)),
     'ride-clank': point => tone(point, 'square', 160, 120, .04, .05, 24),
     cheer: point => burst(point, 'bandpass', 1100, .12, 1.4, 60),
