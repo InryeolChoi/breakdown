@@ -800,6 +800,8 @@ html:has(.minimal)::view-transition-new(root) { animation: none; }
   translate: -50% -50%;
   --bubble-size: clamp(98px, 32cqw, 148px);
   width: var(--bubble-size);
+}
+.minimal .chat-bubble, .travel-bubble {
   aspect-ratio: 1;
   display: flex;
   flex-direction: column;
@@ -814,10 +816,10 @@ html:has(.minimal)::view-transition-new(root) { animation: none; }
   background: radial-gradient(ellipse at 25% 14%, light-dark(#ffffff7a, #ffffff22), transparent 64%), var(--bubble-film);
   box-shadow: inset 0 -3px 9px light-dark(#ffffff61, #ffffff26),
     0 4px 15px light-dark(#34434b14, #00000048);
-  color: var(--m-ink);
+  color: var(--bubble-ink, var(--m-ink));
   text-align: center;
 }
-.minimal .chat-bubble::after {
+.minimal .chat-bubble::after, .travel-bubble::after {
   content: "";
   position: absolute;
   inset: 13% auto auto 19%;

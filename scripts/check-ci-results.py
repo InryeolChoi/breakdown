@@ -43,6 +43,8 @@ required_browser_tests = {
         "mail plane finishes five deliveries and returns home",
         "mail plane warns before getting caught and can restart",
         "a failed report stays readable and preserves the reason for retry",
+        "public travel reaches Quy Nhon and returns to the airport",
+        "a cancelled flight reaches the room and returns to the airport",
     )
     for project in ("desktop", "mobile")
 }
