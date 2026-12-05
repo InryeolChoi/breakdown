@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import {useEffect, useRef, useState, type FormEvent} from 'react';
+import {useCallback, useEffect, useRef, useState, type FormEvent} from 'react';
 import {destinations, travelPolicy, type SceneKey, type Slug} from './catalog';
 import {arrivals} from './arrivals';
 import {travelApi, type Member, type TravelSession} from './mock-api';
@@ -42,6 +42,7 @@ export default function TravelApp() {
   const [testOutcome, setTestOutcome] = useState<'beach' | 'home' | Slug>();
   const [ready, setReady] = useState(false);
   const control = useRef<SceneControl | null>(null);
+  const readGameTiming = useCallback(() => control.current?.readGameTiming(), []);
   const rollPending = useRef(false);
   const audio = useRef<ReturnType<typeof startAmbience> | undefined>(undefined);
   const scene: SceneKey = stage === 'arrived' ? trip?.outcome === 'STAY_HOME' ? 'stay-home' : trip?.destination.sceneKey ?? 'quy-nhon' : 'airport';
@@ -62,7 +63,18 @@ export default function TravelApp() {
         const id = sessionStorage.getItem(activeKey);
         if (id) {
           const result = await travelApi.session(id).catch(() => undefined);
-          if (active && result && !result.endedAt) { setTrip(result); setStage('arrived'); }
+          if (!active) return;
+          const destination = result && places.find(place => place.slug === result.destination.slug);
+          if (result && !result.endedAt && destination) {
+            setTrip({...result, destination});
+            setStage('arrived');
+          } else {
+            sessionStorage.removeItem(activeKey);
+            if (result && !result.endedAt) {
+              await travelApi.end(id);
+              if (active) setNotice('이 여행지는 더 이상 열리지 않아요. 공항에서 다시 출발해 주세요.');
+            }
+          }
         }
       } catch { if (active) setNotice('브라우저 저장소를 열 수 없어요.'); }
       finally { if (active) setReady(true); }
@@ -277,7 +289,7 @@ export default function TravelApp() {
     {!beach && <div className="travel-help"><span><span className="desktop-help">바닥 클릭 · WASD / ↑↓←→ 이동</span><span className="touch-help">바닥 터치로 이동</span></span><span>드래그로 시점 돌리기</span></div>}
     {feedback && !activity && <div className="feedback travel-notice" role="status">{feedback}</div>}
     {notice && <div className="feedback travel-notice error" role="alert">{notice} <button className="travel-control" onClick={() => setNotice('')}>닫기</button></div>}
-    {activity === 'game' && game && games[game] && <TimingGame key={game} round={games[game]} onAct={score => control.current?.throwStone(score)} onClose={closeStone}/>}
+    {activity === 'game' && game && games[game] && <TimingGame key={game} round={games[game]} readTiming={game === 'photo' ? readGameTiming : undefined} onAct={score => control.current?.throwStone(score)} onClose={closeStone}/>}
 
     {stage === 'ticket' && trip && <TravelDialog title={cancelled ? '항공편 결항' : '탑승권 발급 완료'} onClose={() => void returnToAirport()}>
       <div className="travel-ticket" data-cancelled={cancelled}>

@@ -24,7 +24,12 @@ export type TimingRound = {
   done: (scores: number[]) => string;
 };
 
-export default function TimingGame({round, onAct, onClose}: {round: TimingRound; onAct: (score: number, power: number) => void; onClose: () => void}) {
+export default function TimingGame({round, readTiming, onAct, onClose}: {
+  round: TimingRound;
+  readTiming?: () => number | undefined;
+  onAct: (score: number, power: number) => void;
+  onClose: () => void;
+}) {
   const started = useRef(0);
   const needle = useRef<HTMLSpanElement>(null);
   const power = useRef(0);
@@ -34,19 +39,23 @@ export default function TimingGame({round, onAct, onClose}: {round: TimingRound;
     started.current = performance.now();
     let frame = 0;
     function update(now: number) {
-      power.current = (1 - Math.cos((now - started.current) / (round.pace ?? 330))) / 2;
+      power.current = readTiming
+        ? readTiming() ?? 0
+        : (1 - Math.cos((now - started.current) / (round.pace ?? 330))) / 2;
       if (needle.current) needle.current.style.left = `${power.current * 100}%`;
       frame = requestAnimationFrame(update);
     }
     frame = requestAnimationFrame(update);
     return () => cancelAnimationFrame(frame);
-  }, [round.pace]);
+  }, [readTiming, round.pace]);
 
   function act() {
-    const score = round.score(power.current);
+    const timing = readTiming ? readTiming() : power.current;
+    if (timing === undefined) return;
+    const score = round.score(timing);
     setResults(items => [...items, score]);
     started.current = performance.now();
-    onAct(score, power.current);
+    onAct(score, timing);
   }
   const done = results.length === round.tries;
   return <section className="stone-game" aria-label={`${round.title} 게임`}>

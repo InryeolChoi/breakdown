@@ -323,6 +323,7 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
   for (const side of [-1, 1]) kit.cylinder(target, '과녁 다리', '#5a4334', .05, .05, 1.2, side * .55, .6, -.05, {sides: 6});
   const throwFrom = new THREE.Vector3(3.2, 0, -.2);
   const splats: THREE.Mesh[] = [];
+  const splatGeometry = new THREE.CircleGeometry(.11, 10);
   const snowballs = Array.from({length: 3}, () => {
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(.09, 10, 8), white);
     mesh.visible = false;
@@ -411,7 +412,7 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
         const k = (time - ball.start) / ball.flight;
         if (k >= 1) {
           ball.mesh.visible = false;
-          const splat = new THREE.Mesh(new THREE.CircleGeometry(.11, 10), white);
+          const splat = new THREE.Mesh(splatGeometry, white);
           splat.position.copy(target.worldToLocal(ball.to.clone())).setZ(.075);
           target.add(splat);
           splats.push(splat);

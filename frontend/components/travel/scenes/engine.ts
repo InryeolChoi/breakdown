@@ -18,6 +18,7 @@ export type SceneControl = {
   serveDrink(color: string, done: () => void): boolean;
   visit(id: string): void;
   throwStone(count: number): void;
+  readGameTiming(): number | undefined;
   showDice(value: 'rolling' | number | null): void;
   blowBubble(text: string): void;
   showBubble(text: string): void;
@@ -96,6 +97,7 @@ export function mountWorld(
   const eye = new THREE.Vector3(), look = new THREE.Vector3(), eyeDirection = new THREE.Vector3();
   const activityRotation = new THREE.Quaternion();
   const vistaUp = new THREE.Vector3(0, 1, 0);
+  const seatForward = new THREE.Vector3();
   const viewToggle = exploration ? document.createElement('button') : undefined;
   if (viewToggle) {
     viewToggle.className = 'travel-control coast-view-toggle';
@@ -962,8 +964,14 @@ export function mountWorld(
       vistaBlend = reduced.matches ? Number(firstPerson) : THREE.MathUtils.damp(vistaBlend, Number(firstPerson), 9, dt);
       if (vista && firstPerson) {
         eye.set(...vista.eye).applyQuaternion(body.quaternion).add(body.position);
-        eyeDirection.set(Math.sin(vistaYaw) * Math.cos(vistaPitch), Math.sin(vistaPitch),
-          Math.cos(vistaYaw) * Math.cos(vistaPitch));
+        let heading = vistaYaw;
+        if (vista.relativeToSeat && reduced.matches) {
+          seatForward.set(0, 0, 1).applyQuaternion(body.quaternion);
+          heading += Math.atan2(seatForward.x, seatForward.z);
+        }
+        eyeDirection.set(Math.sin(heading) * Math.cos(vistaPitch), Math.sin(vistaPitch),
+          Math.cos(heading) * Math.cos(vistaPitch));
+        if (vista.relativeToSeat && !reduced.matches) eyeDirection.applyQuaternion(body.quaternion);
         look.copy(eye).addScaledVector(eyeDirection, 10);
       }
       camera.up.set(0, 1, 0);
@@ -1066,6 +1074,13 @@ export function mountWorld(
     }
     camera.updateMatrixWorld();
     audioForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    if (process.env.NODE_ENV === 'development' && firstPerson && character.rest?.spot.vista?.relativeToSeat) {
+      seatForward.set(0, 0, 1).applyQuaternion(body.quaternion);
+      const difference = Math.atan2(audioForward.x, audioForward.z) - Math.atan2(seatForward.x, seatForward.z);
+      host.dataset.seatViewYawError = Math.abs(Math.atan2(Math.sin(difference), Math.cos(difference))).toFixed(3);
+    } else if (host.dataset.seatViewYawError !== undefined) {
+      delete host.dataset.seatViewYawError;
+    }
     world.onAudioFrame?.(body.position, audioForward, exploration?.waterDepth(body.position.x, body.position.z) ?? 0);
     const screenScale = Math.min(1, width / 680);
     for (const {spot, button} of markers) {
@@ -1110,6 +1125,7 @@ export function mountWorld(
   return {
     visit,
     serveDrink,
+    readGameTiming() { return gameSpot ? world.gameTiming?.(camera) : undefined; },
     throwStone(count: number) {
       // Aiming games (a bow, a camera) act at once from chest height, without the sidearm throw.
       if (gameSpot?.gesture === 'aim') {

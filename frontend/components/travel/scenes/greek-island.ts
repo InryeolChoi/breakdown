@@ -153,6 +153,7 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
   sunlight(scene, {sky: '#e2f0ff', ground: '#d6c7ae', sun: '#fff1da', hemisphere: 1.6, intensity: 2.7, from: [26, 40, 18], reach: 24});
   const kit = colliders();
   const {solids} = kit;
+  const surfaces: THREE.Mesh[] = [];
 
   // The caldera: cliff and rim land, sea, islands, ships.
   const field = terrain(scene, {width: 520, depth: 360, x: 0, z: -120, segments: 130, height: cliff,
@@ -202,7 +203,9 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
   scene.add(isleVillage);
   relief(scene, '#3d3431', 60, sea - 2, -175, 28, 7, 18, 8);
   village(scene, false);
-  const ships = [cruiseShip(scene, 28, -118, 30, .3), cruiseShip(scene, 105, -150, 26, -.2)];
+  cruiseShip(scene, 28, -118, 30, .3);
+  const photoShip = cruiseShip(scene, 96, -150, 26, Math.PI);
+  const shipInFrame = new THREE.Vector3();
   const sail = new THREE.Group();
   sail.position.set(-28, sea, -82);
   scene.add(sail);
@@ -220,6 +223,7 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
     base.receiveShadow = true;
     const floor = kit.box(scene, undefined, plaster, x1 - x0, .25, z1 - z0, (x0 + x1) / 2, top - .125, (z0 + z1) / 2, {shadow: false, roughness: .95});
     floor.receiveShadow = true;
+    surfaces.push(floor);
   }
   slab(-14.3, 14.3, 2, 14.3, L0);
   const hole = {x0: pool.x0 - .3, x1: pool.x1 + .3, z0: pool.z0 - .3, z1: pool.z1 + .3};
@@ -232,7 +236,8 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
     const count = Math.round((stair.top - stair.bottom) / .3);
     for (let i = 0; i < count; i++) {
       const y = from - (i + 1) * .2, z = stair.top - (i + .5) * .3;
-      kit.box(scene, undefined, plaster, stair.x1 - stair.x0, y - (from - 2.4) + .01, .3, (stair.x0 + stair.x1) / 2, (y + from - 2.4) / 2, z, {shadow: false});
+      const tread = kit.box(scene, undefined, plaster, stair.x1 - stair.x0, y - (from - 2.4) + .01, .3, (stair.x0 + stair.x1) / 2, (y + from - 2.4) / 2, z, {shadow: false});
+      surfaces.push(tread);
       for (const x of [stair.x0 - .15, stair.x1 + .15]) {
         kit.box(scene, '계단 난간', whitewash, .3, y + .75 - (from - 2.4), .3, x, (y + .75 + from - 2.4) / 2, z, {shadow: true});
         if (i % 2 === 1 && x > stair.x1) bowls.push([x, y + .75, z]);
@@ -319,6 +324,7 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
   poolWater.rotation.x = -Math.PI / 2;
   poolWater.position.set(cx, waterLevel, cz);
   scene.add(poolWater);
+  surfaces.push(poolWater);
   const ripple = poolWater.geometry.attributes.position;
   const rippleBase = Float32Array.from(ripple.array as Float32Array);
 
@@ -430,7 +436,7 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
     background: '#d7e9f6', fog: '#cfe2f1', fogRange: [140, 340], camera: [0, 3.34, 8.5], target: [0, 1.58, 0],
     spawn: [2, 4], bounds, blocks: [], createTraveler,
     exploration: {
-      elevation, surfaces: [], solids, waterLevel,
+      elevation, surfaces, solids, waterLevel,
       allows: (x, z) => x >= bounds[0] && x <= bounds[1] && z >= bounds[2] && z <= bounds[3] && !(z < -6 && x > 1),
       surfaceAt: () => 'stone',
       waterDepth: (x, z) => inPool(x, z) ? Math.max(0, waterLevel - poolFloor(x, z)) : 0,
@@ -439,7 +445,7 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
       ...loungers, ...visitors.spots, server.spot,
       {id: 'bell', label: '예배당 종 울리기', x: 11.4, z: 8.4, radius: 1.8, action: 'rest', feedback: '맑은 종소리가 절벽을 따라 바다로 퍼져요.'},
       {id: 'photo', label: '칼데라 사진 찍기', x: -1.2, z: -11, radius: 1.6, action: 'game', game: 'photo', gesture: 'aim', rotation: Math.PI,
-        gameView: {eye: [0, 1.62, .3], look: [0, 1.2, 7]}},
+        gameView: {eye: [0, 2.25, .3], look: [0, -3, 12]}},
       {id: 'sunset', label: '벤치에서 노을 보기', x: -8, z: -10.9, radius: 2, pose: 'sit', action: 'rest', seatY: L2 + .55,
         rotation: Math.PI, exits: [[-8, -9.6], [-6.4, -10.2]],
         feedback: '하얀 마을이 바다 쪽으로 쏟아져 내려요. 멀리 유람선이 천천히 돌아요.', vista: {heading: Math.PI + .35, tilt: -.2, eye: [0, .9, .2]}},
@@ -454,6 +460,13 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
         world.onSound?.('bell', bell.getWorldPosition(new THREE.Vector3()));
       }
     },
+    gameTiming(camera) {
+      shipInFrame.copy(photoShip.position);
+      shipInFrame.y += 6;
+      shipInFrame.project(camera);
+      if (Math.abs(shipInFrame.y) > 1 || Math.abs(shipInFrame.z) > 1) return 0;
+      return THREE.MathUtils.clamp((shipInFrame.x + 1) / 2, 0, 1);
+    },
     throwStone(_score, from) {
       world.onSound?.('shutter', from ?? new THREE.Vector3(-1.2, L2 + 1.5, -11));
     },
@@ -462,6 +475,8 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
       server.update(time);
       bellSwing = THREE.MathUtils.damp(bellSwing, 0, 1.6, .016);
       bell.rotation.x = Math.sin(time * 9) * .5 * bellSwing;
+      // The photo game uses the moving ship with either motion preference.
+      photoShip.position.x = 96 - (time * 14) % 192;
       if (!reduced) {
         for (let i = 0; i < ripple.count; i++) {
           const x = rippleBase[i * 3], y = rippleBase[i * 3 + 1];
@@ -469,7 +484,6 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
         }
         ripple.needsUpdate = true;
         poolWater.geometry.computeVertexNormals();
-        ships[1].position.x = 105 - (time * .6) % 120;
         sail.position.x = -28 + Math.sin(time * .02) * 14;
         sail.rotation.z = Math.sin(time * .7) * .03;
       }

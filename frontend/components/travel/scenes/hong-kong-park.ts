@@ -458,7 +458,7 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
       ...visitors.spots, server.spot,
       {id: 'coaster', label: '롤러코스터 타기', x: 15.8, z: 6.6, radius: 2.2, pose: 'sit', action: 'ride', seatY: .9, feedback: '안전바가 내려왔어요. 체인 소리와 함께 천천히 올라가요.',
         rotation: Math.PI, activity: ride.activity, exits: [[16.6, 9.5], [16.6, 4]],
-        vista: {heading: 0, tilt: -.05, eye: [0, .82, .15]}},
+        vista: {heading: 0, tilt: -.05, eye: [0, .82, .15], relativeToSeat: true}},
       {id: 'viking', label: '바이킹 타기', x: -14, z: 5.4, radius: 2.2, pose: 'sit', action: 'ride', seatY: .5, feedback: '배 끝자리에 앉았어요. 점점 높이 흔들려요.',
         rotation: 0, activity: ship.activity, exits: [[-14, 6.8], [-12.4, 5.6]],
         vista: {heading: 0, tilt: -.1, eye: [0, .82, .15]}},

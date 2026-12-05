@@ -131,6 +131,7 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
   skyline(scene, false);
   const kit = colliders();
   const {solids} = kit;
+  const surfaces: THREE.Mesh[] = [];
 
   // Roof slab and deck boards. The slab edge drops away on every side.
   // The slab is laid in four pieces around the pool opening (x0..x1, z0..z1).
@@ -138,6 +139,7 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
   for (const [x0, x1, z0, z1] of [[-16, 16, hole.z1, 18], [-16, hole.x0, -14, hole.z1], [hole.x1, 16, -14, hole.z1], [hole.x0, hole.x1, -14, hole.z0]]) {
     const slab = kit.box(scene, undefined, '#d8d1c4', x1 - x0, 1.2, z1 - z0, (x0 + x1) / 2, -.6 - .001, (z0 + z1) / 2, {shadow: false});
     slab.receiveShadow = true;
+    surfaces.push(slab);
   }
   // Deck boards run north–south; those crossing the pool stop at its coping.
   const boards = new THREE.Group();
@@ -187,6 +189,7 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
   water.rotation.x = -Math.PI / 2;
   water.position.set(cx, waterLevel, cz - .07);
   scene.add(water);
+  surfaces.push(water);
   const ripple = water.geometry.attributes.position;
   const rippleBase = Float32Array.from(ripple.array as Float32Array);
 
@@ -329,7 +332,7 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
     background: '#f2c79c', fog: '#efcca9', fogRange: [60, 330], camera: [0, 3.34, 8.5], target: [0, 1.58, 0],
     spawn: [-1, 12], bounds, blocks: [], createTraveler,
     exploration: {
-      elevation, surfaces: [], solids, waterLevel,
+      elevation, surfaces, solids, waterLevel,
       allows: (x, z) => x >= bounds[0] && x <= bounds[1] && z >= bounds[2] && z <= bounds[3],
       surfaceAt: (x, z) => inPool(x, z) ? 'sand' : 'wood',
       waterDepth: (x, z) => inPool(x, z) ? Math.max(0, waterLevel - poolFloor(x, z)) : 0,

@@ -39,7 +39,7 @@ export type Spot = {
   feedback?: string;
   radius?: number;
   orbit?: {yaw: number; lift: number; minTilt: number};
-  vista?: {heading: number; tilt: number; eye: [number, number, number]; firstPerson?: boolean};
+  vista?: {heading: number; tilt: number; eye: [number, number, number]; firstPerson?: boolean; relativeToSeat?: boolean};
   activity?: RestActivity;
 };
 export type World = {
@@ -77,6 +77,8 @@ export type World = {
    * skips for Quy Nhon's stones, height for a ball, a ring for a snowball or arrow.
    */
   throwStone?: (score: number, from?: THREE.Vector3, heading?: number) => void;
+  /** Projects a scene-based timing cue into the active game camera, returning a value from 0 to 1. */
+  gameTiming?: (camera: THREE.PerspectiveCamera) => number;
   speech?: () => {name: string; text: string; anchor: THREE.Object3D} | undefined;
   onVisit?: (spot: Spot) => void;
   onBubble?: (position: THREE.Vector3, text: string) => void;
