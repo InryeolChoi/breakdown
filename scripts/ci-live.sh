@@ -55,5 +55,7 @@ SQL
 node_pid=$!
 wait_http "$COMPARE_URL/api/rooms" "$node_pid"
 (cd frontend && RUN_LIVE_TESTS=1 RUN_LIVE_DEPTH_TESTS=1 node --test --test-reporter=tap tests/*.test.*) | tee build/ci/node.tap
-PLAYWRIGHT_JSON_OUTPUT_FILE="$root_dir/build/ci/playwright.json" npm --prefix frontend run test:e2e -- --reporter=json
+# Check the production entry points. Preview scenes and dev-only debug controls run on a dev server.
+PLAYWRIGHT_JSON_OUTPUT_FILE="$root_dir/build/ci/playwright.json" npm --prefix frontend run test:e2e -- \
+  '(^|/)(beta|mail-plane-round|production-travel)\.spec\.ts$' --reporter=json
 python3 scripts/check-ci-results.py build/test-results/test build/ci/node.tap build/ci/playwright.json
