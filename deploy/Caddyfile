@@ -19,10 +19,6 @@
 		Referrer-Policy strict-origin-when-cross-origin
 	}
 
-	handle / {
-		redir * /minimal 302
-	}
-
 	handle_path /api/* {
 		@unknown not path_regexp ^/(anonymoususer|rooms|rooms/[0-9]+/(messages|reports))$
 		respond @unknown 404
