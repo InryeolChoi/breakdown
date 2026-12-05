@@ -118,28 +118,99 @@ function camel(scene: THREE.Scene, kit: ReturnType<typeof colliders>, x: number,
   return {group, neck, head};
 }
 
-const tentCloth = new THREE.MeshStandardMaterial({color: '#3b2a22', roughness: .95, side: THREE.DoubleSide});
+const tentBands = ['#5e402e', '#6b4934', '#5e402e', '#76523a'].map((c) => new THREE.Color(c));
+const tentTrim = new THREE.Color('#d8b77e');
+const tentWall = '#5a3d2c';
+const tentCloth = new THREE.MeshStandardMaterial({vertexColors: true, roughness: .95, side: THREE.DoubleSide});
+const tentPole = new THREE.MeshStandardMaterial({color: '#6b4a2e', roughness: .9});
+const tentRope = new THREE.LineBasicMaterial({color: '#d8c49a'});
 
 function tent(scene: THREE.Scene, kit: ReturnType<typeof colliders>, x: number, z: number, yaw: number, width: number, depth: number, glow: THREE.Material) {
   const group = new THREE.Group();
   group.position.set(x, elevation(x, z), z);
   group.rotation.y = yaw;
   scene.add(group);
-  // A low pyramid roof over back and side walls; the front (+z) is open onto a rug.
-  const roof = new THREE.Mesh(new THREE.CylinderGeometry(.01, 1, 1, 4, 1, true), tentCloth);
-  roof.scale.set(width * .72, 1.1, depth * .72);
-  roof.rotation.y = Math.PI / 4;
-  roof.position.y = 2.25;
+  // A woven Berber roof: a ridge along the depth that sags between its three poles, eaves resting on
+  // the side walls, and a front awning lifted on two poles over the rug. The front (+z) stays open.
+  const half = width / 2, ridge = 2.45, eave = 1.7, awning = .75;
+  const roofY = (u: number, v: number) => {
+    const s = Math.min(1.1, Math.abs(u) / half);
+    const span = Math.min(v, depth / 2) + depth / 2;
+    const sag = .1 * Math.abs(Math.sin(Math.PI * span / (depth / 2))) * (1 - s * .6);
+    const body = eave + (ridge - eave) * (1 - s) - sag - Math.max(0, s - 1) * .5;
+    if (v <= depth / 2) return body;
+    const t = (v - depth / 2) / awning;
+    return body + (1.95 - .3 * s - body) * t - .08 * Math.sin(Math.PI * t);
+  };
+  const columns = 18, columnWidth = (width + .3) / columns;
+  const plane = new THREE.PlaneGeometry(width + .3, depth + .1 + awning, columns, 14);
+  plane.rotateX(-Math.PI / 2);
+  plane.translate(0, 0, (awning - .1) / 2);
+  // Shape the shared grid first so the cloth shades smoothly, then split it so each stripe keeps its colour.
+  const grid = plane.getAttribute('position');
+  for (let i = 0; i < grid.count; i++) grid.setY(i, roofY(grid.getX(i), grid.getZ(i)));
+  plane.computeVertexNormals();
+  const roofGeometry = plane.toNonIndexed();
+  const position = roofGeometry.getAttribute('position');
+  // Stripes run front to back along whole grid columns, so band edges stay straight: woven bands
+  // two columns wide, with a single cream column now and then.
+  const colors: number[] = [];
+  for (let i = 0; i < position.count; i += 3) {
+    const u = (position.getX(i) + position.getX(i + 1) + position.getX(i + 2)) / 3 + half + .15;
+    const column = Math.floor(u / columnWidth);
+    const color = column % 6 === 3 ? tentTrim : tentBands[Math.floor(column / 2) % tentBands.length];
+    for (let k = 0; k < 3; k++) colors.push(color.r, color.g, color.b);
+  }
+  roofGeometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const roof = new THREE.Mesh(roofGeometry, tentCloth);
   roof.castShadow = true;
   group.add(roof);
-  kit.box(group, '천막 벽', '#3b2a22', width, 1.7, .08, 0, .85, -depth / 2);
-  for (const side of [-1, 1]) kit.box(group, '천막 벽', '#3b2a22', .08, 1.7, depth, side * width / 2, .85, 0);
+  const pole = (px: number, pz: number, height: number) => {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(.045, .055, height, 6), tentPole);
+    mesh.position.set(px, height / 2, pz);
+    group.add(mesh);
+  };
+  for (const pz of [-depth / 2 + .05, 0, depth / 2]) pole(0, pz, roofY(0, pz) - .02);
+  for (const side of [-1, 1]) pole(side * half * .7, depth / 2 + awning - .05, roofY(side * half * .7, depth / 2 + awning - .05) - .02);
+  // Guy ropes from the eaves out to stakes in the sand.
+  const ropes: THREE.Vector3[] = [];
+  for (const side of [-1, 1]) for (const pz of [-depth / 2, 0, depth / 2]) {
+    const stake = new THREE.Vector3(side * (half + 1.1), .12, pz);
+    ropes.push(new THREE.Vector3(side * (half + .15), roofY(side * (half + .15), pz), pz), stake);
+    const peg = new THREE.Mesh(new THREE.CylinderGeometry(.03, .02, .3, 5), tentPole);
+    peg.position.copy(stake).setY(.05);
+    group.add(peg);
+  }
+  for (const side of [-1, 1]) {
+    const corner = new THREE.Vector3(side * half * .7, roofY(side * half * .7, depth / 2 + awning - .05), depth / 2 + awning - .05);
+    ropes.push(corner, new THREE.Vector3(side * (half * .7 + .4), .12, depth / 2 + awning + 1));
+  }
+  group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(ropes), tentRope));
+  kit.box(group, '천막 벽', tentWall, width, 1.7, .08, 0, .85, -depth / 2);
+  for (const side of [-1, 1]) {
+    kit.box(group, undefined, '#d8b77e', .1, .07, depth + .02, side * width / 2, 1.2, 0, {shadow: false});
+  }
+  for (const side of [-1, 1]) kit.box(group, '천막 벽', tentWall, .08, 1.7, depth, side * width / 2, .85, 0);
   for (const y of [.5, 1.2]) kit.box(group, undefined, '#c9a46a', width + .02, .08, .1, 0, y, -depth / 2, {shadow: false});
   kit.box(group, undefined, '#8e2f2a', width - .4, .03, depth - .2, 0, .02, .1, {shadow: false});
   const lamp = new THREE.Mesh(new THREE.SphereGeometry(.14, 10, 8), glow);
   lamp.position.set(0, 1.55, 0);
   group.add(lamp);
   return group;
+}
+
+// A soft glowing dot for the head of a shooting star.
+function glowTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const context = canvas.getContext('2d')!;
+  const gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gradient.addColorStop(0, 'rgba(255,255,255,1)');
+  gradient.addColorStop(.25, 'rgba(255,246,220,.75)');
+  gradient.addColorStop(1, 'rgba(255,230,190,0)');
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(canvas);
 }
 
 export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory): World {
@@ -254,12 +325,40 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
   kit.box(scene, '베개', '#e7d8b8', .7, .18, .45, gaze.x, elevation(gaze.x, gaze.z) + .1, gaze.z + .55, {top: true});
 
   // Shooting stars for the wish game: a short bright streak across the sky ahead of the player.
+  // Each streak is a ribbon turned toward the viewer: wide and bright at the head, fading to a thin
+  // tail, with soft edges across its width and a glowing dot at the head.
+  const ribbonSteps = 12;
+  const headGlow = glowTexture();
   const streaks = [0, 1].map(() => {
-    const geometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-    const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({color: '#fff6dc', transparent: true, opacity: 0, fog: false}));
-    line.frustumCulled = false;
-    scene.add(line);
-    return {line, start: -1, from: new THREE.Vector3(), to: new THREE.Vector3(), length: 1};
+    const geometry = new THREE.BufferGeometry();
+    const along: number[] = [], across: number[] = [], index: number[] = [];
+    for (let i = 0; i <= ribbonSteps; i++) {
+      along.push(i / ribbonSteps, i / ribbonSteps);
+      across.push(-1, 1);
+      if (i < ribbonSteps) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    }
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Array((ribbonSteps + 1) * 6).fill(0), 3));
+    geometry.setAttribute('along', new THREE.Float32BufferAttribute(along, 1));
+    geometry.setAttribute('across', new THREE.Float32BufferAttribute(across, 1));
+    geometry.setIndex(index);
+    const material = new THREE.ShaderMaterial({
+      uniforms: {opacity: {value: 0}, color: {value: new THREE.Color('#fff6dc')}},
+      vertexShader: `attribute float along; attribute float across; varying float vAlong; varying float vAcross;
+        void main() { vAlong = along; vAcross = across; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `uniform float opacity; uniform vec3 color; varying float vAlong; varying float vAcross;
+        void main() { float core = exp(-vAcross * vAcross * 5.0); float fade = pow(vAlong, 1.6);
+          gl_FragColor = vec4(color * (0.8 + core * 0.6), core * fade * opacity); }`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    });
+    const ribbon = new THREE.Mesh(geometry, material);
+    ribbon.frustumCulled = false;
+    ribbon.renderOrder = 2;
+    scene.add(ribbon);
+    const head = new THREE.Sprite(new THREE.SpriteMaterial({map: headGlow, color: '#fff6dc', transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false}));
+    head.renderOrder = 3;
+    scene.add(head);
+    return {ribbon, head, start: -1, from: new THREE.Vector3(), to: new THREE.Vector3(), eye: new THREE.Vector3(), length: 1, width: .4};
   });
   let nextStreak = 0, pendingStreak: {score: number; from: THREE.Vector3; heading: number} | undefined;
 
@@ -345,18 +444,36 @@ export function build(scene: THREE.Scene, createTraveler?: CoastTravelerFactory)
         streak.from.copy(from).addScaledVector(ahead, 60).addScaledVector(side, -14 - score * 2).setY(from.y + 38 + (5 - score) * 3);
         streak.to.copy(streak.from).addScaledVector(side, 10 + score * 7).add(new THREE.Vector3(0, -6 - score, 0));
         streak.length = .6 + score * .12;
+        streak.width = .32 + score * .05;
+        streak.eye.copy(from);
         streak.start = time;
         world.onSound?.('twinkle', from);
       }
       for (const streak of streaks) {
         if (streak.start < 0) continue;
         const k = (time - streak.start) / streak.length;
-        const material = streak.line.material as THREE.LineBasicMaterial;
-        if (k >= 1) { streak.start = -1; material.opacity = 0; continue; }
+        const material = streak.ribbon.material as THREE.ShaderMaterial;
+        const headMaterial = streak.head.material as THREE.SpriteMaterial;
+        if (k >= 1) { streak.start = -1; material.uniforms.opacity.value = 0; headMaterial.opacity = 0; continue; }
         const head = new THREE.Vector3().lerpVectors(streak.from, streak.to, k);
-        const tail = new THREE.Vector3().lerpVectors(streak.from, streak.to, Math.max(0, k - .35));
-        streak.line.geometry.setFromPoints([tail, head]);
-        material.opacity = Math.sin(k * Math.PI);
+        const tail = new THREE.Vector3().lerpVectors(streak.from, streak.to, Math.max(0, k - .4));
+        // Spread the ribbon sideways, square to both its direction and the line of sight.
+        const direction = head.clone().sub(tail);
+        const across = direction.clone().cross(head.clone().sub(streak.eye)).normalize();
+        const position = streak.ribbon.geometry.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i <= ribbonSteps; i++) {
+          const t = i / ribbonSteps;
+          const point = tail.clone().addScaledVector(direction, t);
+          const halfWidth = streak.width * (.15 + .85 * t);
+          position.setXYZ(i * 2, point.x - across.x * halfWidth, point.y - across.y * halfWidth, point.z - across.z * halfWidth);
+          position.setXYZ(i * 2 + 1, point.x + across.x * halfWidth, point.y + across.y * halfWidth, point.z + across.z * halfWidth);
+        }
+        position.needsUpdate = true;
+        const fade = Math.sin(k * Math.PI);
+        material.uniforms.opacity.value = fade;
+        streak.head.position.copy(head);
+        streak.head.scale.setScalar(streak.width * 7);
+        headMaterial.opacity = fade;
       }
     },
   };
