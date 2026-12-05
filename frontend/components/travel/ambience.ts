@@ -79,6 +79,7 @@ export function startAmbience(scene: SceneKey): Ambience {
   const beds: Partial<Record<SceneKey, Parameters<typeof ambientNoise>[]>> = {
     bangkok: [['wind', [0, 2, 0], 85, 'lowpass', 320, .11], ['waves', [-2, 0, -8], 16, 'bandpass', 1500, .07], ['leaves', [0, -30, -80], 200, 'lowpass', 220, .1]],
     'japan-onsen': [['wind', [0, 2, 0], 85, 'lowpass', 900, .085], ['waves', [10, 0, -3], 14, 'bandpass', 2600, .09], ['waves', [13.4, .6, -3.4], 6, 'highpass', 3800, .05]],
+    'morocco-desert': [['wind', [0, 2, 0], 85, 'lowpass', 480, .1], ['wind', [-14, 5, -11], 30, 'bandpass', 1400, .03], ['leaves', [0, .4, 0], 8, 'lowpass', 900, .05]],
     'greek-island': [['wind', [0, 2, 0], 85, 'lowpass', 700, .09], ['waves', [0, -60, -60], 200, 'lowpass', 520, .09], ['waves', [7, -2.4, -3], 12, 'bandpass', 2000, .05]],
     'hong-kong-park': [['wind', [0, 2, 0], 85, 'lowpass', 1800, .05], ['leaves', [0, 0, 2], 40, 'bandpass', 650, .07], ['waves', [0, -1, -24], 30, 'lowpass', 900, .1]],
   };
@@ -112,6 +113,10 @@ export function startAmbience(scene: SceneKey): Ambience {
     const at: [number, number, number] = [-12 + Math.random() * 24, 5, -14 + Math.random() * 20];
     tone(at, 'sine', 2100 + Math.random() * 500, 3000, .02, .12, 40);
     setTimeout(() => tone(at, 'sine', 2600, 1900, .018, .16, 40), 160);
+  });
+  // The camp fire crackles.
+  if (scene === 'morocco-desert') every(380, () => {
+    if (Math.random() < .55) burst([(Math.random() - .5) * .6, .4, (Math.random() - .5) * .6], 'highpass', 2200 + Math.random() * 2400, .05 + Math.random() * .05, .03 + Math.random() * .04, 12);
   });
   if (scene === 'japan-onsen') every(11000, () => { tone([13.6, .5, -3.6], 'triangle', 420, 260, .09, .22, 24); tone([13.6, .5, -3.6], 'square', 1300, 600, .015, .05, 24); });
   if (scene === 'hong-kong-park') every(7300, () => {
@@ -178,6 +183,8 @@ export function startAmbience(scene: SceneKey): Ambience {
     'ride-start': point => [0, 1].forEach(i => setTimeout(() => tone(point, 'square', 880, 870, .03, .25, 40), i * 320)),
     'ride-clank': point => tone(point, 'square', 160, 120, .04, .05, 24),
     cheer: point => burst(point, 'bandpass', 1100, .12, 1.4, 60),
+    camel: point => { tone(point, 'sawtooth', 120, 78, .04, .7, 16); burst(point, 'lowpass', 500, .05, .5, 16); },
+    twinkle: point => [0, 1, 2].forEach(i => setTimeout(() => tone(point, 'sine', [1568, 2093, 2637][i], [1568, 2093, 2637][i] * 1.01, .025, .9, 40), i * 110)),
   };
   handle.play = (kind, point) => {
     if (stopped || context.state === 'closed') return;

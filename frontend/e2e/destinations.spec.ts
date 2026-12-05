@@ -9,6 +9,7 @@ const checks: Check[] = [
   {slug: 'bangkok', scene: 'bangkok', arrival: '루프탑 리조트', to: [-5.4, -.1, Math.PI], prompt: '선베드에 눕기', state: 'lying', leave: true},
   {slug: 'japan-onsen', scene: 'japan-onsen', arrival: '눈 내리는 노천온천', to: [5.4, 3.2, .8], prompt: '온천에 몸 담그기', state: 'sitting', leave: true},
   {slug: 'greek-island', scene: 'greek-island', arrival: '칼데라 절벽 마을', to: [-7.3, -1.9, Math.PI], prompt: '선베드에 눕기', state: 'lying', leave: true},
+  {slug: 'morocco-desert', scene: 'morocco-desert', arrival: '별이 쏟아지는 사막 캠프', to: [-.9, 4.3, Math.PI], prompt: '모닥불 앞에 앉기', state: 'sitting', leave: true},
   {slug: 'hong-kong-park', scene: 'hong-kong-park', arrival: '바닷가 놀이동산', to: [-2.9 + 1, -6, -Math.PI / 2], prompt: '벤치에 앉아 구경하기', state: 'sitting', leave: true},
 ];
 

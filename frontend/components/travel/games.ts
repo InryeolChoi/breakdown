@@ -24,6 +24,12 @@ export const games: Record<string, TimingRound> = {
     after: (ring, left) => `${ring === 5 ? '한가운데' : `${6 - ring}번째 원`}에 맞았어요. ${left}번 더 던질 수 있어요.`,
     done: scores => `세 번 던져 ${scores.reduce((sum, n) => sum + n, 0)}점이에요.`,
   },
+  stars: {
+    title: '별똥별', hint: '표시가 금빛 구간에 들어오는 순간 소원을 빌어 보세요.', action: '소원 빌기', intro: '오늘 밤 별똥별이 세 번 떨어져요.', tries: 3,
+    sweet: .5, pace: 480, score: power => closeness(power, .5, 5, 12),
+    after: (glow, left) => `${['', '희미한', '짧은', '또렷한', '긴', '하늘을 가로지르는'][glow]} 별똥별이었어요. ${left}번 남았어요.`,
+    done: scores => `가장 밝은 별똥별에 소원을 빌었어요. (${Math.max(...scores)}단계)`,
+  },
   photo: {
     title: '풍경 사진', hint: '유람선이 화면 가운데 올 때 셔터를 눌러 보세요.', action: '사진 찍기', intro: '필름이 세 장 남았어요.', tries: 3,
     sweet: .5, pace: 610, score: power => closeness(power, .5, 5, 12),

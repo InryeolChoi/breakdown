@@ -13,6 +13,7 @@ const worlds = {
   'japan-onsen': () => import('./scenes/japan-onsen'),
   'greek-island': () => import('./scenes/greek-island'),
   'hong-kong-park': () => import('./scenes/hong-kong-park'),
+  'morocco-desert': () => import('./scenes/morocco-desert'),
 } satisfies Record<SceneKey, () => Promise<unknown>>;
 
 export default function WorldView({scene, low, control, onAction, onSound, onAudioFrame}: {

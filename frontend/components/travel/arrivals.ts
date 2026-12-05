@@ -15,4 +15,6 @@ export const arrivals: Partial<Record<SceneKey, Arrival>> = {
     ticket: '하얀 마을과 짙푸른 칼데라 바다가 기다려요.', flight: '산토리니로 가는 중', cafe: '절벽 카페'},
   'hong-kong-park': {region: '홍콩', title: '바닷가 놀이동산', welcome: '롤러코스터와 바이킹이 손님을 기다려요.',
     ticket: '항구가 내려다보이는 놀이기구가 기다려요.', flight: '홍콩으로 가는 중', cafe: '버블티 가판대'},
+  'morocco-desert': {region: '모로코 사하라', title: '별이 쏟아지는 사막 캠프', welcome: '모닥불 곁에 앉거나 모래언덕에 올라 남은 노을을 보세요.',
+    ticket: '붉은 모래언덕과 쏟아지는 별이 기다려요.', flight: '사하라로 가는 중', cafe: '캠프 찻자리'},
 };
