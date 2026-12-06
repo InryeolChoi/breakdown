@@ -71,7 +71,7 @@ public class TravelService {
             } else {
                 sessions.replaceOpenGuestSessions(owner.guestHash(), startedAt);
             }
-            TravelSession created = sessions.saveAndFlush(new TravelSession(owner, destination, idempotencyKey, startedAt));
+            TravelSession created = sessions.saveAndFlush(new TravelSession(owner, destination, idempotencyKey, startedAt, viewer.guestHash()));
             return new RollResult(created, true);
         });
     }
@@ -126,7 +126,7 @@ public class TravelService {
 
     /**
      * 소유자만 볼 수 있다. 다른 사람의 세션은 존재 여부를 숨긴다(404).
-     * 회원 세션인데 로그인되지 않았으면 401로 알려 재로그인 뒤 복구할 수 있게 한다.
+     * 로그아웃한 발권 브라우저에만 401을 돌려줘 재로그인 뒤 복구할 수 있게 한다.
      */
     private TravelSession requireOwned(Viewer viewer, String rawId) {
         UUID id;
@@ -138,7 +138,10 @@ public class TravelService {
         TravelSession session = sessions.findForUpdate(id).orElseThrow(() -> new ApiException(ErrorCode.SESSION_NOT_FOUND));
         if (session.getMemberId() != null) {
             if (!viewer.isMember()) {
-                throw new ApiException(ErrorCode.AUTHENTICATION_REQUIRED);
+                if (viewer.guestHash() != null && viewer.guestHash().equals(session.getMemberBrowserHash())) {
+                    throw new ApiException(ErrorCode.AUTHENTICATION_REQUIRED);
+                }
+                throw new ApiException(ErrorCode.SESSION_NOT_FOUND);
             }
             if (!session.getMemberId().equals(viewer.memberId())) {
                 throw new ApiException(ErrorCode.SESSION_NOT_FOUND);

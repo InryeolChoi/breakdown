@@ -38,9 +38,7 @@ public class TravelController {
             HttpServletRequest request, HttpServletResponse response) {
         UUID key = parseKey(idempotencyKey);
         Viewer viewer = viewers.resolve(request);
-        if (!viewer.isMember()) {
-            viewer = viewer.withGuestHash(guests.ensure(request, response));
-        }
+        viewer = viewer.withGuestHash(guests.ensure(request, response));
         TravelService.RollResult result = travel.roll(viewer, key, request.getRemoteAddr());
         return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
                 .body(TravelSessionView.of(result.session()));

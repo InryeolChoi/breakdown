@@ -290,6 +290,21 @@ class TravelApiTest {
     }
 
     @Test
+    void aForeignGuestCannotDistinguishAMemberTripFromAMissingTrip() throws Exception {
+        TestBrowser member = v2.member("private-trip");
+        String id = read(member.perform(roll(UUID.randomUUID())), "$.sessionId");
+        TestBrowser stranger = v2.guest();
+        for (String candidate : List.of(id, UUID.randomUUID().toString())) {
+            MvcResult getResult = stranger.perform(get("/travel/sessions/" + candidate));
+            MvcResult endResult = stranger.perform(post("/travel/sessions/" + candidate + "/end"));
+            assertEquals(404, getResult.getResponse().getStatus());
+            assertEquals(404, endResult.getResponse().getStatus());
+            assertEquals("SESSION_NOT_FOUND", read(getResult, "$.code"));
+            assertEquals("SESSION_NOT_FOUND", read(endResult, "$.code"));
+        }
+    }
+
+    @Test
     void aGuestTripSurvivesSigningIn() throws Exception {
         TestBrowser browser = v2.guest();
         String id = read(browser.perform(roll(UUID.randomUUID())), "$.sessionId");

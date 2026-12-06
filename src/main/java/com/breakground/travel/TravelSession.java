@@ -29,6 +29,9 @@ public class TravelSession {
     @Column(name = "guest_hash", length = 64, updatable = false)
     private String guestHash;
 
+    @Column(name = "member_browser_hash", length = 64, updatable = false)
+    private String memberBrowserHash;
+
     @ManyToOne(fetch = FetchType.EAGER, optional = false)
     @JoinColumn(name = "destination_id", nullable = false, updatable = false)
     private Destination destination;
@@ -55,10 +58,11 @@ public class TravelSession {
 
     protected TravelSession() {}
 
-    public TravelSession(TravelOwner owner, Destination destination, UUID idempotencyKey, Instant startedAt) {
+    public TravelSession(TravelOwner owner, Destination destination, UUID idempotencyKey, Instant startedAt, String browserHash) {
         this.id = UUID.randomUUID();
         this.memberId = owner.memberId();
         this.guestHash = owner.guestHash();
+        this.memberBrowserHash = owner.memberId() == null ? null : browserHash;
         this.destination = destination;
         this.outcome = destination.isStayHome() ? TravelOutcome.STAY_HOME : TravelOutcome.TRAVEL;
         this.diceFace = destination.getDiceFace();

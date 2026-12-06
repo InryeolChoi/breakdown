@@ -241,11 +241,13 @@ test.describe('production build, guest', () => {
     const guestRoll = await guest.post('/api/travel/roll', {headers: {'X-XSRF-TOKEN': guestToken, 'Idempotency-Key': crypto.randomUUID()}});
     expect((await sessionStatus(page.request, (await guestRoll.json()).sessionId)).body.code).toBe('SESSION_NOT_FOUND');
     await guest.dispose();
-    // A member's session asks a guest to log in (contract §5: "회원 소유인데 로그인되지 않음" → 401).
+    // A member's session is also hidden from guests outside the booking browser.
     const other = await memberRequest(playwright, baseURL!, `other-${Date.now()}`);
     const roll = await other.request.post('/api/travel/roll', {headers: {'X-XSRF-TOKEN': other.token, 'Idempotency-Key': crypto.randomUUID()}});
     const foreign = (await roll.json()).sessionId;
-    expect((await sessionStatus(page.request, foreign)).body.code).toBe('AUTHENTICATION_REQUIRED');
+    const hidden = await sessionStatus(page.request, foreign);
+    expect(hidden.status).toBe(404);
+    expect(hidden.body.code).toBe('SESSION_NOT_FOUND');
     await other.request.dispose();
   });
 

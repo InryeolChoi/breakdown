@@ -37,7 +37,7 @@
 | 400 | `INVALID_BUBBLE_CONTENT` | 비눗방울 본문 규칙 위반 | 입력 안내 |
 | 400 | `INVALID_REPORT_REASON` | 신고 사유 규칙 위반 | 입력 안내 |
 | 400 | `CANNOT_REPORT_OWN_BUBBLE` | 자기 비눗방울 신고 | 안내 |
-| 401 | `AUTHENTICATION_REQUIRED` | 로그인 필요(비회원의 작성, 로그아웃 상태의 회원 세션 조회 등) | 로그인 안내. **여행 세션 키는 유지** |
+| 401 | `AUTHENTICATION_REQUIRED` | 로그인 필요(비회원의 작성, 발권 브라우저에서 로그아웃한 상태의 회원 세션 조회 등) | 로그인 안내. **여행 세션 키는 유지** |
 | 409 | `WITHDRAWAL_ACCOUNT_CHANGED` | 탈퇴 확인 당시 계정과 현재 로그인 계정이 다름 | 탈퇴 의도를 폐기하고 계정 변경을 안내 |
 | 401 | `REAUTHENTICATION_REQUIRED` | 탈퇴 전 최근 로그인 필요 | 소셜 로그인을 다시 거친 뒤 재시도 |
 | 403 | `CSRF_INVALID` | CSRF 토큰 없음·불일치 | `GET /api/auth/me`로 토큰을 새로 받고 1회 재시도 |
@@ -59,7 +59,7 @@
 
 - **세션 키를 지우는 응답은 `404 SESSION_NOT_FOUND`, `410 SESSION_ENDED`, `410 DESTINATION_UNAVAILABLE`, `403 DESTINATION_FORBIDDEN`뿐이다.** `410 DESTINATION_UNAVAILABLE`과 `403 DESTINATION_FORBIDDEN`은 `end`를 호출한 뒤 키를 지운다(`end`가 실패해도 키는 지운다).
 - **`5xx`, `429`, 네트워크 오류·타임아웃, `code`가 없는 응답(프록시의 502 등)은 일시 오류다.** 세션 키를 남기고 "연결이 불안정해요. 다시 시도"를 안내한다. 권한 회수나 세션 삭제로 해석하지 않는다.
-- `401 AUTHENTICATION_REQUIRED`는 회원 세션인데 로그인이 풀린 경우다(서버 재시작으로 로그인 세션이 사라진 경우 포함). 키를 남기고 로그인을 안내한다. 사용자가 공항으로 가기를 고르면 키를 지운다(로그아웃 상태에서는 회원 세션을 종료할 수 없으며, 서버의 시간 만료가 정리한다).
+- `401 AUTHENTICATION_REQUIRED`는 회원 여행을 발권한 브라우저의 게스트 쿠키가 남아 있고 로그인이 풀린 경우다. 타 브라우저·다른 회원·없는 세션은 모두 `404 SESSION_NOT_FOUND`다. 기존 브라우저 정보가 없는 여행을 복구하려면 먼저 로그인한다. 키를 남기고 로그인을 안내한다. 사용자가 공항으로 가기를 고르면 키를 지운다(로그아웃 상태에서는 회원 세션을 종료할 수 없으며, 서버의 시간 만료가 정리한다).
 
 ## 2. 쿠키, CSRF, 방문자 식별
 
@@ -227,7 +227,7 @@ roll ──▶ ACTIVE ──(POST end)──────────────
 
 - **반복 호출해도 안전하다.** 이미 종료된 세션(어떤 사유든)은 처음 기록된 `endedAt`과 함께 `200`.
 - 여행지가 비활성화됐거나 접근 권한이 사라진 세션도 `200`으로 종료된다.
-- 오류: `404 SESSION_NOT_FOUND`, `401 AUTHENTICATION_REQUIRED`(회원 세션·비로그인), `403 CSRF_INVALID`.
+- 오류: `404 SESSION_NOT_FOUND`, `401 AUTHENTICATION_REQUIRED`(회원 여행을 발권한 브라우저·비로그인), `403 CSRF_INVALID`.
 
 ## 6. 비눗방울
 
