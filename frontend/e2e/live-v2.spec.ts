@@ -1,0 +1,365 @@
+import {execFileSync} from 'node:child_process';
+import {expect, test, type APIRequestContext, type Page, type Request} from '@playwright/test';
+
+// Browser scenarios against the real V2 Spring API and PostgreSQL (no mock).
+//   LIVE_V2=production  a production build (`NEXT_PUBLIC_TRAVEL_API` unset → http): guest flows, failures
+//   LIVE_V2=development a development server built with NEXT_PUBLIC_TRAVEL_API=http NEXT_PUBLIC_DEV_LOGIN=true:
+//                       member flows through the backend's development login
+// The backend must run with BREAKDOZE_DEV_LOGIN_ENABLED=true. A cancellation chance of 1/2
+// (`--breakdoze.travel.cancellation-one-in=2`) keeps the "roll until" loops short.
+const live = process.env.LIVE_V2;
+test.skip(!live, 'LIVE_V2 not set: needs the V2 Spring backend');
+test.use({actionTimeout: 15_000});
+test.setTimeout(150_000);
+
+const tripKey = 'breakdoze-current-trip';
+
+/** Changes the catalog in the throwaway integration database (LIVE_V2_DB), never a shared one. */
+function catalogSql(sql: string) {
+  const database = process.env.LIVE_V2_DB;
+  if (!database || !/_it$/.test(database)) throw new Error('LIVE_V2_DB must name the *_it integration database');
+  execFileSync('docker', ['exec', process.env.LIVE_V2_PG_CONTAINER ?? 'breakground-postgres',
+    'psql', '-U', 'breakground', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c', sql]);
+}
+const airportScene = '[data-scene="airport"][data-rendered]';
+
+async function openAirport(page: Page) {
+  await page.goto('/');
+  await expect(page.locator(airportScene)).toBeVisible({timeout: 45_000});
+  await expect(page.getByRole('button', {name: '주사위 던지기'})).toBeEnabled({timeout: 30_000});
+}
+
+/** Rolls until the ticket is the wanted kind; other tickets are closed, which ends their session. */
+async function rollUntil(page: Page, wanted: 'travel' | 'cancelled') {
+  for (let attempt = 0; attempt < 24; attempt++) {
+    await page.getByRole('button', {name: '주사위 던지기'}).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible({timeout: 20_000});
+    const cancelled = (await dialog.getAttribute('aria-label')) === '항공편 결항';
+    if (cancelled === (wanted === 'cancelled')) return dialog;
+    await dialog.getByRole('button', {name: '닫기'}).click();
+    await expect(page.getByRole('button', {name: '주사위 던지기'})).toBeEnabled({timeout: 20_000});
+  }
+  throw new Error(`no ${wanted} ticket in 24 rolls`);
+}
+
+async function depart(page: Page, cancelled: boolean) {
+  await page.getByRole('button', {name: cancelled ? '내 방으로' : '출발하기'}).click();
+  const skip = page.getByRole('button', {name: '연출 건너뛰기'});
+  if (await skip.isVisible().catch(() => false)) await skip.click().catch(() => undefined);
+  const scene = page.locator('[data-scene][data-rendered]:not([data-scene="airport"])');
+  await expect(scene).toBeVisible({timeout: 45_000});
+  return (await scene.getAttribute('data-scene'))!;
+}
+
+const storedTrip = (page: Page) => page.evaluate(key => sessionStorage.getItem(key), tripKey);
+
+async function sessionStatus(request: APIRequestContext, id: string) {
+  const response = await request.get(`/api/travel/sessions/${id}`);
+  return {status: response.status(), body: await response.json()};
+}
+
+/** A member in a separate cookie jar, made through the backend's development login. */
+async function memberRequest(playwright: {request: {newContext(options: {baseURL: string}): Promise<APIRequestContext>}}, baseURL: string, subject: string) {
+  const request = await playwright.request.newContext({baseURL});
+  await request.get('/api/auth/me');
+  const token = (await request.storageState()).cookies.find(cookie => cookie.name === 'XSRF-TOKEN')!.value;
+  const login = await request.post('/api/auth/dev-login', {data: {subject}, headers: {'X-XSRF-TOKEN': token}});
+  expect(login.status()).toBe(200);
+  const fresh = (await request.storageState()).cookies.find(cookie => cookie.name === 'XSRF-TOKEN')?.value ?? token;
+  return {request, token: fresh};
+}
+
+test.describe('production build, guest', () => {
+  test.skip(live !== 'production', 'production build scenarios');
+
+  test('첫 접속에서 쿠키를 받고 전체 여행지 전광판에 잠금이 보이며 개발 로그인은 없다', async ({page, context}) => {
+    const calls: string[] = [];
+    page.on('request', request => { if (request.url().includes('/api/')) calls.push(`${request.method()} ${new URL(request.url()).pathname}`); });
+    await openAirport(page);
+    expect(calls[0]).toBe('GET /api/auth/me');
+    const names = (await context.cookies()).map(cookie => cookie.name);
+    expect(names).toEqual(expect.arrayContaining(['breakdoze_guest', 'XSRF-TOKEN']));
+    const rows = page.locator('.airport-board li');
+    await expect(rows).toHaveCount(6);
+    await expect(page.locator('.airport-board li[data-ready="true"]')).toHaveCount(1);
+    await expect(page.locator('.airport-board li[data-ready="true"]')).toContainText('베트남 꾸이년 해변');
+    await expect(page.locator('.airport-board li[data-ready="false"]').first()).toContainText('회원 전용');
+    await expect(page.getByRole('button', {name: '회원가입', exact: true})).toHaveCount(0);
+    await page.getByRole('button', {name: '로그인', exact: true}).click();
+    const dialog = page.getByRole('dialog', {name: '로그인'});
+    await expect(dialog).toContainText('지금은 로그인할 수 없어요');
+    await expect(dialog.getByLabel('개발용 로그인 ID')).toHaveCount(0);
+    expect(calls.some(call => call.includes('dev-login'))).toBe(false);
+  });
+
+  test('비회원 추첨은 꾸이년과 결항만 나오고 추첨마다 새 Idempotency-Key를 쓴다', async ({page}) => {
+    const keys: string[] = [];
+    page.on('request', request => { if (request.url().endsWith('/api/travel/roll')) keys.push(request.headers()['idempotency-key']); });
+    await openAirport(page);
+    const cancelled = await rollUntil(page, 'cancelled');
+    await expect(cancelled).toContainText('오늘의 항공편은 결항되었습니다.');
+    await cancelled.getByRole('button', {name: '닫기'}).click();
+    const ticket = await rollUntil(page, 'travel');
+    await expect(ticket).toContainText('주사위 2 · UIH');
+    await expect(ticket).toContainText('베트남 꾸이년 해변');
+    expect(keys.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const key of keys) expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  test('결항 여행도 새로고침하면 내 방으로 복구되고 공항으로 돌아가면 서버 세션이 끝난다', async ({page}) => {
+    await openAirport(page);
+    await rollUntil(page, 'cancelled');
+    expect(await depart(page, true)).toBe('stay-home');
+    const id = (await storedTrip(page))!;
+    await page.reload();
+    await expect(page.locator('[data-scene="stay-home"][data-rendered]')).toBeVisible({timeout: 45_000});
+    await page.getByRole('button', {name: '↶ 공항으로 돌아가기'}).click();
+    await expect(page.locator(airportScene)).toBeVisible({timeout: 30_000});
+    expect(await storedTrip(page)).toBeNull();
+    expect((await sessionStatus(page.request, id)).body.code).toBe('SESSION_ENDED');
+  });
+
+  test('주사위를 연달아 눌러도 추첨 요청은 하나다', async ({page}) => {
+    let rolls = 0;
+    page.on('request', request => { if (request.url().endsWith('/api/travel/roll')) rolls++; });
+    await openAirport(page);
+    const button = page.getByRole('button', {name: '주사위 던지기'});
+    await button.evaluate(element => { for (let i = 0; i < 5; i++) (element as HTMLButtonElement).click(); });
+    await expect(page.getByRole('dialog')).toBeVisible({timeout: 20_000});
+    expect(rolls).toBe(1);
+  });
+
+  test('응답을 잃은 추첨은 같은 키로 다시 보내 같은 항공권을 받는다', async ({page}) => {
+    await openAirport(page);
+    const seen: {key: string; status?: number; sessionId?: string}[] = [];
+    let drop = true;
+    await page.route('**/api/travel/roll', async route => {
+      const key = route.request().headers()['idempotency-key'];
+      const response = await route.fetch();
+      const body = await response.json();
+      seen.push({key, status: response.status(), sessionId: body.sessionId});
+      if (drop) { drop = false; await route.abort('failed'); }
+      else await route.fulfill({response});
+    });
+    await page.getByRole('button', {name: '주사위 던지기'}).click();
+    const notice = page.locator('.travel-notice.error');
+    await expect(notice).toContainText('같은 추첨을 이어서');
+    await notice.getByRole('button', {name: '다시 던지기'}).click();
+    await expect(page.getByRole('dialog')).toBeVisible({timeout: 20_000});
+    expect(seen).toHaveLength(2);
+    expect(seen[1].key).toBe(seen[0].key);
+    expect(seen[0].status).toBe(201);
+    expect(seen[1].status).toBe(200);
+    expect(seen[1].sessionId).toBe(seen[0].sessionId);
+    await expect(page.locator('.ticket-stub span')).toHaveText(seen[0].sessionId!.slice(0, 8).toUpperCase());
+  });
+
+  test('세션 조회의 네트워크 오류와 5xx에서는 키를 지우지 않고 다시 시도하면 복구된다', async ({page}) => {
+    await openAirport(page);
+    await rollUntil(page, 'travel');
+    expect(await depart(page, false)).toBe('quy-nhon');
+    const id = (await storedTrip(page))!;
+    for (const fail of ['abort', 500, 502] as const) {
+      await page.route('**/api/travel/sessions/*', route => fail === 'abort' ? route.abort('failed') :
+        route.fulfill({status: fail, contentType: 'application/json',
+          body: JSON.stringify(fail === 500 ? {code: 'INTERNAL_ERROR', message: '잠시 문제가 생겼어요.'} : {message: 'Bad gateway'})}));
+      await page.reload();
+      const notice = page.locator('.travel-notice.error');
+      await expect(notice).toContainText('연결이 불안정해요', {timeout: 30_000});
+      expect(await storedTrip(page)).toBe(id);
+      await page.unroute('**/api/travel/sessions/*');
+      await notice.getByRole('button', {name: '다시 시도'}).click();
+      await expect(page.locator('[data-scene="quy-nhon"][data-rendered]')).toBeVisible({timeout: 45_000});
+    }
+  });
+
+  test('종료 요청이 실패해도 공항으로 돌아가고, 서버에 남은 세션은 다음 추첨이 대체한다', async ({page}) => {
+    await openAirport(page);
+    await rollUntil(page, 'travel');
+    await depart(page, false);
+    const id = (await storedTrip(page))!;
+    await page.route('**/api/travel/sessions/*/end', route => route.fulfill({status: 500, contentType: 'application/json',
+      body: JSON.stringify({code: 'INTERNAL_ERROR', message: '잠시 문제가 생겼어요.'})}));
+    await page.getByRole('button', {name: '‹ 공항으로 돌아가기'}).click();
+    await expect(page.locator(airportScene)).toBeVisible({timeout: 30_000});
+    expect(await storedTrip(page)).toBeNull();
+    await page.unroute('**/api/travel/sessions/*/end');
+    expect((await sessionStatus(page.request, id)).status).toBe(200);
+    await page.reload();
+    await expect(page.locator(airportScene)).toBeVisible({timeout: 45_000});
+    await expect(page.getByRole('button', {name: '주사위 던지기'})).toBeEnabled({timeout: 30_000});
+    await page.getByRole('button', {name: '주사위 던지기'}).click();
+    await expect(page.getByRole('dialog')).toBeVisible({timeout: 20_000});
+    expect((await sessionStatus(page.request, id)).body.code).toBe('SESSION_ENDED');
+  });
+
+  for (const change of [
+    {code: 'DESTINATION_FORBIDDEN', apply: "UPDATE destination SET access_level = 'MEMBER' WHERE slug = 'quy-nhon'",
+      undo: "UPDATE destination SET access_level = 'PUBLIC' WHERE slug = 'quy-nhon'"},
+    {code: 'DESTINATION_UNAVAILABLE', apply: "UPDATE destination SET active = false WHERE slug = 'quy-nhon'",
+      undo: "UPDATE destination SET active = true WHERE slug = 'quy-nhon'"},
+  ]) {
+    test(`여행 중 ${change.code}이면 세션을 끝내고 공항에서 다시 출발하게 한다`, async ({page}) => {
+      await openAirport(page);
+      await rollUntil(page, 'travel');
+      await depart(page, false);
+      const id = (await storedTrip(page))!;
+      const ends: string[] = [];
+      page.on('request', request => { if (request.url().endsWith('/end')) ends.push(request.url()); });
+      catalogSql(change.apply);
+      try {
+        expect((await sessionStatus(page.request, id)).body.code).toBe(change.code);
+        await page.reload();
+        await expect(page.locator('.travel-notice.error')).toContainText('공항에서 다시 출발해 주세요.', {timeout: 30_000});
+        await expect(page.locator(airportScene)).toBeVisible({timeout: 45_000});
+        expect(await storedTrip(page)).toBeNull();
+        expect(ends).toHaveLength(1);
+        expect((await sessionStatus(page.request, id)).body.code).toBe('SESSION_ENDED');
+      } finally {
+        catalogSql(change.undo);
+      }
+    });
+  }
+
+  test('비회원은 회원 여행지의 비눗방울을 볼 수 없고 남의 세션은 없는 것으로 보인다', async ({page, playwright, baseURL}) => {
+    await openAirport(page);
+    const bubbles = await page.request.get('/api/destinations/bangkok/bubbles');
+    expect(bubbles.status()).toBe(403);
+    expect((await bubbles.json()).code).toBe('DESTINATION_FORBIDDEN');
+    // Another guest's session is hidden as not found.
+    const guest = await playwright.request.newContext({baseURL});
+    await guest.get('/api/auth/me');
+    const guestToken = (await guest.storageState()).cookies.find(cookie => cookie.name === 'XSRF-TOKEN')!.value;
+    const guestRoll = await guest.post('/api/travel/roll', {headers: {'X-XSRF-TOKEN': guestToken, 'Idempotency-Key': crypto.randomUUID()}});
+    expect((await sessionStatus(page.request, (await guestRoll.json()).sessionId)).body.code).toBe('SESSION_NOT_FOUND');
+    await guest.dispose();
+    // A member's session asks a guest to log in (contract §5: "회원 소유인데 로그인되지 않음" → 401).
+    const other = await memberRequest(playwright, baseURL!, `other-${Date.now()}`);
+    const roll = await other.request.post('/api/travel/roll', {headers: {'X-XSRF-TOKEN': other.token, 'Idempotency-Key': crypto.randomUUID()}});
+    const foreign = (await roll.json()).sessionId;
+    expect((await sessionStatus(page.request, foreign)).body.code).toBe('AUTHENTICATION_REQUIRED');
+    await other.request.dispose();
+  });
+
+  test('비회원은 서버 비눗방울을 평문으로 보고 신고하며, 작성하려 하면 로그인을 안내한다', async ({page, playwright, baseURL}) => {
+    const author = await memberRequest(playwright, baseURL!, `author-${Date.now()}`);
+    const content = `<img src=x onerror=alert(1)> 실서버 ${Date.now()}`;
+    const posted = await author.request.post('/api/destinations/quy-nhon/bubbles', {data: {content}, headers: {'X-XSRF-TOKEN': author.token}});
+    expect(posted.status()).toBe(201);
+    await author.request.dispose();
+    await openAirport(page);
+    await rollUntil(page, 'travel');
+    await depart(page, false);
+    const list = page.getByRole('button', {name: /떠 있는 이야기/});
+    await expect(list).toBeVisible({timeout: 30_000});
+    await list.click();
+    const review = page.getByRole('region', {name: '떠 있는 이야기'});
+    const item = review.locator('article').filter({hasText: content});
+    // Up to five earlier bubbles float up oldest first, 4.2 s apart, so the newest can take ~20 s.
+    await expect(item).toBeVisible({timeout: 30_000});
+    await expect(page.locator('img[src="x"]')).toHaveCount(0);
+    const reports: Request[] = [];
+    page.on('request', request => { if (request.url().includes('/reports')) reports.push(request); });
+    await item.getByRole('button', {name: '신고'}).click();
+    await page.getByLabel('신고 사유').fill('실서버 신고 검증');
+    await page.getByRole('button', {name: '신고하기'}).click();
+    await expect(page.getByText('신고를 접수했어요.')).toBeVisible();
+    await expect(item).toHaveCount(0);
+    expect(reports).toHaveLength(1);
+    await page.getByRole('textbox', {name: '이곳에 남기고 싶은 이야기'}).fill('비회원 작성 시도');
+    await page.getByRole('button', {name: '비눗방울 날리기'}).click();
+    await expect(page.getByRole('dialog', {name: '로그인'})).toBeVisible();
+  });
+});
+
+test.describe('development server, member through the development login', () => {
+  test.skip(live !== 'development', 'development server scenarios');
+
+  async function devLogin(page: Page, subject: string) {
+    await page.getByRole('button', {name: '로그인', exact: true}).click();
+    await page.getByLabel('개발용 로그인 ID').fill(subject);
+    await page.getByRole('button', {name: '개발용 로그인'}).click();
+  }
+
+  test('개발 로그인으로 가입해 닉네임을 정하고 회원 여행지와 비눗방울을 쓰고 로그아웃한다', async ({page}) => {
+    const subject = `member-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    await openAirport(page);
+    await devLogin(page, subject);
+    const nickname = page.getByRole('dialog', {name: '닉네임 설정'});
+    await expect(nickname).toBeVisible();
+    await nickname.getByLabel('닉네임').fill('바다 보는 사람');
+    await nickname.getByRole('button', {name: '저장'}).click();
+    await expect(page.getByRole('button', {name: '바다 보는 사람'})).toBeVisible();
+    await expect(page.locator('.airport-board li[data-ready="true"]')).toHaveCount(6);
+
+    const ticket = await rollUntil(page, 'travel');
+    await expect(ticket).toContainText(/주사위 [1-6]/);
+    const scene = await depart(page, false);
+    expect(['bangkok', 'quy-nhon', 'japan-onsen', 'greek-island', 'hong-kong-park', 'morocco-desert']).toContain(scene);
+
+    const composer = page.getByRole('textbox', {name: '이곳에 남기고 싶은 이야기'});
+    const send = page.getByRole('button', {name: '비눗방울 날리기'});
+    await composer.fill('🌊'.repeat(101));
+    await expect(send).toBeDisabled();
+    await composer.fill('🌊'.repeat(100));
+    await expect(send).toBeEnabled();
+    const text = `실서버 회원 🌊 ${Date.now()}`;
+    await composer.fill(text);
+    await send.click();
+    await expect(page.getByText('비눗방울을 띄웠어요.')).toBeVisible();
+    const list = await page.request.get(`/api/destinations/${scene}/bubbles?limit=5`);
+    expect((await list.json()).items[0]).toMatchObject({content: text, mine: true});
+
+    await page.reload();
+    await expect(page.locator(`[data-scene="${scene}"][data-rendered]`)).toBeVisible({timeout: 45_000});
+    await page.getByRole('button', {name: /떠 있는 이야기/}).click({timeout: 30_000});
+    await expect(page.getByRole('region', {name: '떠 있는 이야기'}).locator('article').filter({hasText: text}))
+      .toContainText('내 이야기', {timeout: 30_000});
+
+    await page.getByRole('button', {name: '‹ 공항으로 돌아가기'}).click();
+    await expect(page.locator(airportScene)).toBeVisible({timeout: 30_000});
+    await page.getByRole('button', {name: '바다 보는 사람'}).click();
+    await page.getByRole('button', {name: '로그아웃'}).click();
+    await expect(page.getByRole('button', {name: '로그인', exact: true})).toBeVisible();
+    await expect(page.locator('.airport-board li[data-ready="true"]')).toHaveCount(1);
+    expect((await page.context().cookies()).some(cookie => cookie.name === 'XSRF-TOKEN')).toBe(true);
+  });
+
+  test('로그인이 풀린 회원 여행은 키를 지우지 않고 다시 로그인하면 이어진다', async ({page}) => {
+    const subject = `resume-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    await openAirport(page);
+    await devLogin(page, subject);
+    await page.getByRole('dialog', {name: '닉네임 설정'}).getByRole('button', {name: '닫기'}).click();
+    await rollUntil(page, 'travel');
+    const scene = await depart(page, false);
+    const id = await storedTrip(page);
+    // The login session disappears (a restart or deploy) while the tab keeps its trip key.
+    await page.context().clearCookies({name: 'BREAKDOZE_SESSION'});
+    await page.reload();
+    const notice = page.locator('.travel-notice.error');
+    await expect(notice).toContainText('로그인이 풀렸어요', {timeout: 30_000});
+    expect(await storedTrip(page)).toBe(id);
+    await notice.getByRole('button', {name: '로그인'}).click();
+    await page.getByLabel('개발용 로그인 ID').fill(subject);
+    await page.getByRole('button', {name: '개발용 로그인'}).click();
+    await expect(page.locator(`[data-scene="${scene}"][data-rendered]`)).toBeVisible({timeout: 45_000});
+  });
+
+  test('회원 탈퇴는 최근 로그인이면 바로 끝나고 비회원으로 돌아간다', async ({page}) => {
+    const subject = `withdraw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    await openAirport(page);
+    await devLogin(page, subject);
+    const nickname = page.getByRole('dialog', {name: '닉네임 설정'});
+    await nickname.getByLabel('닉네임').fill('떠날 사람');
+    await nickname.getByRole('button', {name: '저장'}).click();
+    await page.getByRole('button', {name: '떠날 사람'}).click();
+    await page.getByRole('button', {name: '회원 탈퇴'}).click();
+    await page.getByRole('dialog', {name: '회원 탈퇴'}).getByRole('button', {name: '탈퇴하기'}).click();
+    await expect(page.locator('.travel-notice.error')).toContainText('탈퇴했어요');
+    await expect(page.getByRole('button', {name: '로그인', exact: true})).toBeVisible();
+    const me = await (await page.request.get('/api/auth/me')).json();
+    expect(me.authenticated).toBe(false);
+  });
+});
