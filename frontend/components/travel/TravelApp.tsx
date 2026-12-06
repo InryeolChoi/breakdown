@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import {useCallback, useEffect, useRef, useState, type FormEvent} from 'react';
-import {destinations, diceFace, playableDestination, type Destination, type SceneKey, type Slug} from './catalog';
+import {destinations, diceFace, playableDestination, travelPolicy, type Destination, type SceneKey, type Slug} from './catalog';
 import {arrivals} from './arrivals';
 import {apiError, codePoints, travelApi, unstableConnection, type CatalogItem, type Member, type TravelSession} from './api';
 import {startAmbience} from './ambience';
@@ -20,6 +20,7 @@ const PaperPlane = dynamic(() => import('../PaperPlanePrototype'), {
 });
 const diceGlyphs = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
 const activeKey = 'breakdoze-current-trip';
+const pendingRollKey = 'breakdoze-pending-roll';
 const withdrawKey = 'breakdoze-withdraw-intent';
 const closedPlace = '이 여행지는 더 이상 열리지 않아요. 공항에서 다시 출발해 주세요.';
 const providerLabels: Record<string, string> = {google: 'Google로 계속하기', apple: 'Apple로 계속하기'};
@@ -31,6 +32,7 @@ const localCatalog: CatalogItem[] = destinations.map(place => ({
 
 type Stage = 'airport' | 'rolling' | 'ticket' | 'flight' | 'arrived';
 type Trip = Omit<TravelSession, 'destination'> & {destination: Destination};
+type PendingRoll = {key: string; subject: string};
 type Account = 'signup' | 'login' | 'profile' | 'nickname' | 'withdraw';
 
 function readTripKey() {
@@ -39,6 +41,13 @@ function readTripKey() {
 function clearTripKey() {
   try { sessionStorage.removeItem(activeKey); } catch { /* Nothing to restore from. */ }
 }
+function storedRoll(): PendingRoll | undefined {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(pendingRollKey) ?? 'null');
+    if (typeof value?.key === 'string' && typeof value.subject === 'string') return value;
+  } catch { /* Retrying in the current page still works without storage. */ }
+}
+
 function newKey() {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -75,7 +84,8 @@ export default function TravelApp() {
   const readGameTiming = useCallback(() => control.current?.readGameTiming(), []);
   const rollPending = useRef(false);
   // The Idempotency-Key of a roll whose answer never arrived; the next press asks for the same draw.
-  const rollKey = useRef<string | undefined>(undefined);
+  const pendingRoll = useRef<PendingRoll | undefined>(undefined);
+  const accountGeneration = useRef(0);
   const audio = useRef<ReturnType<typeof startAmbience> | undefined>(undefined);
   const scene: SceneKey = stage === 'arrived' ? trip?.outcome === 'STAY_HOME' ? 'stay-home' : trip?.destination.sceneKey ?? 'quy-nhon' : 'airport';
   // Every place with an explorable world (all but the airport and the cancelled-flight room) shares
@@ -85,19 +95,21 @@ export default function TravelApp() {
 
   useEffect(() => {
     let active = true;
+    const generation = accountGeneration.current;
+    const isCurrent = () => active && generation === accountGeneration.current;
     async function restore() {
       let places: CatalogItem[];
       try {
         // `me` comes first: it issues the guest and CSRF cookies the later requests need.
         const me = await travelApi.me();
         places = await travelApi.destinations();
-        if (!active) return;
+        if (!isCurrent()) return;
         setMember(me.member);
         setProviders(me.loginProviders);
         setCatalog(places);
         returnFromLogin(me.member);
       } catch (error) {
-        if (!active) return;
+        if (!isCurrent()) return;
         setNotice(apiError(error).message);
         setRecovery('retry');
         return;
@@ -105,12 +117,12 @@ export default function TravelApp() {
       try { setLow(localStorage.getItem('breakdoze-low') === 'true'); } catch { /* Default graphics. */ }
       const id = readTripKey();
       if (id) await resume(id, places);
-      if (active) setReady(true);
+      if (isCurrent()) setReady(true);
     }
     async function resume(id: string, places: CatalogItem[]) {
       try {
         const result = await travelApi.session(id);
-        if (!active) return;
+        if (!isCurrent()) return;
         // The server may still list a place this build has no scene for; reopen only what renders here.
         const destination = playableDestination(result.destination, places);
         if (!result.endedAt && destination) {
@@ -121,16 +133,16 @@ export default function TravelApp() {
         clearTripKey();
         if (!result.endedAt) {
           await travelApi.end(id).catch(() => undefined);
-          if (active) setNotice(closedPlace);
+          if (isCurrent()) setNotice(closedPlace);
         }
       } catch (error) {
-        if (!active) return;
+        if (!isCurrent()) return;
         const failure = apiError(error);
         // Only these answers mean the trip is gone; anything else keeps the key for another try.
         if (failure.code === 'DESTINATION_UNAVAILABLE' || failure.code === 'DESTINATION_FORBIDDEN') {
           clearTripKey();
           await travelApi.end(id).catch(() => undefined);
-          if (active) setNotice(closedPlace);
+          if (isCurrent()) setNotice(closedPlace);
         } else if (failure.code === 'SESSION_NOT_FOUND' || failure.code === 'SESSION_ENDED') {
           clearTripKey();
           if (failure.code === 'SESSION_ENDED') setNotice('이미 끝난 여행이에요. 공항에서 다시 출발해 주세요.');
@@ -229,11 +241,13 @@ export default function TravelApp() {
   }
   /** After any change of who is signed in: the catalog's access and the roll's owner change with it. */
   async function refreshAccount() {
+    const generation = accountGeneration.current;
     const me = await travelApi.me();
+    if (generation !== accountGeneration.current) return;
     setMember(me.member);
     setProviders(me.loginProviders);
-    rollKey.current = undefined;
-    setCatalog(await travelApi.destinations());
+    const places = await travelApi.destinations();
+    if (generation === accountGeneration.current) setCatalog(places);
   }
   function closeNotice() {
     setNotice('');
@@ -248,10 +262,18 @@ export default function TravelApp() {
     closeNotice();
   }
 
+  function savePendingRoll(attempt: PendingRoll | undefined) {
+    pendingRoll.current = attempt;
+    try {
+      if (attempt) sessionStorage.setItem(pendingRollKey, JSON.stringify(attempt));
+      else sessionStorage.removeItem(pendingRollKey);
+    } catch { /* The ref still covers retries while the page is open. */ }
+  }
+
   async function roll() {
     if (!ready || rollPending.current || stage !== 'airport') return;
     rollPending.current = true;
-    const key = rollKey.current ??= newKey();
+    const generation = accountGeneration.current;
     setRecovery(undefined);
     setStage('rolling');
     control.current?.showDice('rolling');
@@ -260,8 +282,25 @@ export default function TravelApp() {
     setBoard(false);
     try {
       const delay = matchMedia('(prefers-reduced-motion: reduce)').matches ? 200 : 740;
-      const [result] = await Promise.all([travelApi.roll({key, testOutcome}), new Promise(resolve => setTimeout(resolve, delay))]);
-      rollKey.current = undefined;
+      const me = await travelApi.me();
+      if (generation !== accountGeneration.current) return;
+      setMember(me.member);
+      setProviders(me.loginProviders);
+      const previous = pendingRoll.current ?? storedRoll();
+      const attempt = previous?.subject === me.rollSubject ? previous : {key: newKey(), subject: me.rollSubject};
+      savePendingRoll(attempt);
+      const [result] = await Promise.all([
+        travelApi.roll({key: attempt.key, subject: attempt.subject, testOutcome}),
+        new Promise(resolve => setTimeout(resolve, delay)),
+      ]);
+      if (generation !== accountGeneration.current) return;
+      savePendingRoll(undefined);
+      if (result.endedAt) {
+        control.current?.showDice(null);
+        setNotice('이미 끝난 여행이에요. 공항에서 다시 출발해 주세요.');
+        setStage('airport');
+        return;
+      }
       // The server already applied access rules to the roll; check only that this build can render it.
       const destination = playableDestination(result.destination);
       if (!destination) {
@@ -275,14 +314,15 @@ export default function TravelApp() {
       setTrip({...result, destination});
       setStage('ticket');
     } catch (error) {
+      if (generation !== accountGeneration.current) return;
       const failure = apiError(error);
       // Without an answer the server may already have drawn: keep the key so the next press gets that draw.
       const unanswered = failure.status === null || failure.status >= 500;
-      if (!unanswered) rollKey.current = undefined;
+      if (!unanswered && failure.status !== 429) savePendingRoll(undefined);
       control.current?.showDice(null);
       setNotice(unanswered ? '연결이 불안정해요. 주사위를 다시 던지면 같은 추첨을 이어서 받아요.' : failure.message);
       // The notice sits over the roll button on small screens, so it carries its own retry.
-      if (failure.transient) setRecovery('roll');
+      if (failure.transient || failure.code === 'ROLL_SUBJECT_CHANGED') setRecovery('roll');
       setStage('airport');
     } finally { rollPending.current = false; }
   }
@@ -301,6 +341,10 @@ export default function TravelApp() {
     // roll or expires it after 12 hours.
     clearTripKey();
     await travelApi.end(trip.sessionId).catch(() => undefined);
+    resetTrip();
+  }
+
+  function resetTrip() {
     control.current?.showDice(null);
     setTrip(undefined);
     setFeedback('');
@@ -308,6 +352,22 @@ export default function TravelApp() {
     setActivity(undefined);
     setStage('airport');
     setLeaving(false);
+  }
+
+  function clearMemberView() {
+    accountGeneration.current++;
+    savePendingRoll(undefined);
+    setMember(null);
+    setWithdrawTarget(undefined);
+    setAccount(undefined);
+    setSettings(false);
+    setCatalog(places => places.map(place => ({
+      ...place, accessible: place.accessible && travelPolicy.available.some(slug => slug === place.slug),
+    })));
+    if ((trip && !travelPolicy.available.includes(trip.destination.slug)) || stage === 'rolling') {
+      clearTripKey();
+      resetTrip();
+    }
   }
 
   function action(spot: Spot) {
@@ -415,7 +475,7 @@ export default function TravelApp() {
         {[['bed', '침대에 눕기'], ['window', '창밖 바라보기'], ['blanket', '이불 뒤집어쓰기'], ['plane', '종이비행기']]
           .map(([id, label]) => <button className="travel-control" key={id} onClick={() => control.current?.visit(id)}>{label}</button>)}
       </div>}
-      <TravelBubbles key={scene} slug={trip.destination.slug} member={!!member} onJoin={() => setAccount(travelApi.demoAccount ? 'signup' : 'login')}
+      <TravelBubbles key={`${scene}:${member?.id ?? 'guest'}`} slug={trip.destination.slug} member={!!member} onJoin={() => setAccount(travelApi.demoAccount ? 'signup' : 'login')}
         onBubble={text => control.current?.blowBubble(text)} onGuestBubble={text => control.current?.showBubble(text)} spatial={beach}/>
     </>}
 
@@ -482,7 +542,7 @@ export default function TravelApp() {
       {account === 'profile' && member ? <div className="travel-form"><p>{member.nickname} 님, 여행 중이에요.</p>
         <button className="travel-control" onClick={() => setAccount('nickname')}>닉네임 바꾸기</button>
         <button className="travel-primary" onClick={async () => {
-          try { await travelApi.logout(); setAccount(undefined); await refreshAccount(); }
+          try { await travelApi.logout(); clearMemberView(); await refreshAccount(); }
           catch (error) { setNotice(apiError(error).message); }
         }}>로그아웃</button>
         <button className="travel-control" onClick={() => { setWithdrawTarget(member); setAccount('withdraw'); }}>회원 탈퇴</button></div> :
@@ -494,7 +554,7 @@ export default function TravelApp() {
           setNotice('계정이 바뀌어 이전 탈퇴 요청을 취소했어요.');
           void refreshAccount().catch(() => undefined);
         }} onDone={async () => {
-        setAccount(undefined);
+        clearMemberView();
         setNotice('탈퇴했어요. 남긴 비눗방울과 여행 기록을 지웠어요.');
         await refreshAccount().catch(() => undefined);
       }}/> :

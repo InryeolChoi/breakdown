@@ -38,6 +38,7 @@
 | 400 | `INVALID_REPORT_REASON` | 신고 사유 규칙 위반 | 입력 안내 |
 | 400 | `CANNOT_REPORT_OWN_BUBBLE` | 자기 비눗방울 신고 | 안내 |
 | 401 | `AUTHENTICATION_REQUIRED` | 로그인 필요(비회원의 작성, 발권 브라우저에서 로그아웃한 상태의 회원 세션 조회 등) | 로그인 안내. **여행 세션 키는 유지** |
+| 409 | `ROLL_SUBJECT_CHANGED` | 초기화 때의 여행 주체와 현재 주체가 다름 | 이전 추첨 키를 폐기하고 다시 초기화 |
 | 409 | `WITHDRAWAL_ACCOUNT_CHANGED` | 탈퇴 확인 당시 계정과 현재 로그인 계정이 다름 | 탈퇴 의도를 폐기하고 계정 변경을 안내 |
 | 401 | `REAUTHENTICATION_REQUIRED` | 탈퇴 전 최근 로그인 필요 | 소셜 로그인을 다시 거친 뒤 재시도 |
 | 403 | `CSRF_INVALID` | CSRF 토큰 없음·불일치 | `GET /api/auth/me`로 토큰을 새로 받고 1회 재시도 |
@@ -105,9 +106,12 @@ location.href = '/api/oauth2/authorization/google'   // 또는 /apple
 {
   "authenticated": true,
   "member": {"id": "42", "nickname": "느긋한 여행자", "provider": "GOOGLE"},
-  "loginProviders": ["google", "apple"]
+  "loginProviders": ["google", "apple"],
+  "rollSubject": "member:42"
 }
 ```
+
+응답의 `rollSubject`는 현재 회원이나 게스트를 구분하는 불투명한 추첨 식별자다. 인증과 세션 조회 권한에는 사용하지 않는다.
 
 ### `PATCH /api/auth/me` — 닉네임 변경
 
@@ -205,6 +209,8 @@ roll ──▶ ACTIVE ──(POST end)──────────────
 결항은 `"outcome": "STAY_HOME"`, `"diceFace": null`, `destination.slug: "stay-home"`.
 
 오류: `400 IDEMPOTENCY_KEY_REQUIRED`, `403 CSRF_INVALID`, `429 RATE_LIMITED`, `503 NO_DESTINATION_AVAILABLE`.
+
+브라우저는 초기화 응답의 `rollSubject`를 `X-Roll-Subject`로 보낸다. 쿠키의 현재 주체와 다르면 서버는 `409 ROLL_SUBJECT_CHANGED`를 반환하고 세션을 만들지 않는다. 탭은 미완료 키를 주체와 함께 보관하고 네트워크 오류, 5xx, 429 후 같은 주체에만 재시도한다. 재시도의 `endedAt`이 있으면 새 항공권을 열지 않는다.
 
 ### `GET /api/travel/sessions/{id}` — 조회·복구
 

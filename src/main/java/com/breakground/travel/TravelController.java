@@ -35,10 +35,14 @@ public class TravelController {
     @PostMapping("/roll")
     public ResponseEntity<TravelSessionView> roll(
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestHeader(value = "X-Roll-Subject", required = false) String rollSubject,
             HttpServletRequest request, HttpServletResponse response) {
         UUID key = parseKey(idempotencyKey);
         Viewer viewer = viewers.resolve(request);
         viewer = viewer.withGuestHash(guests.ensure(request, response));
+        if (rollSubject != null && !viewer.rollSubject().equals(rollSubject)) {
+            throw new ApiException(ErrorCode.ROLL_SUBJECT_CHANGED);
+        }
         TravelService.RollResult result = travel.roll(viewer, key, request.getRemoteAddr());
         return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
                 .body(TravelSessionView.of(result.session()));

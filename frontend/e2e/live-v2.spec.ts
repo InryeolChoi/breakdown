@@ -355,6 +355,120 @@ test.describe('development server, member through the development login', () => 
     await expect(page.locator(`[data-scene="${scene}"][data-rendered]`)).toBeVisible({timeout: 45_000});
   });
 
+  test('429 뒤 새로고침해도 같은 추첨 키를 재사용한다', async ({page}) => {
+    const keys: string[] = [];
+    await openAirport(page);
+    await page.route('**/api/travel/roll', async route => {
+      keys.push(route.request().headers()['idempotency-key']);
+      if (keys.length === 1) {
+        await route.fulfill({status: 429, json: {code: 'RATE_LIMITED', message: '잠시 후 다시 시도해 주세요.'}});
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByRole('button', {name: '주사위 던지기'}).click();
+    await expect(page.locator('.travel-notice.error')).toContainText('잠시 후 다시 시도해 주세요.');
+    await page.reload();
+    await expect(page.getByRole('button', {name: '주사위 던지기'})).toBeEnabled();
+    await page.getByRole('button', {name: '주사위 던지기'}).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  test('다른 탭 로그인 뒤에는 미완료 추첨 키를 재사용하지 않는다', async ({page}) => {
+    const keys: string[] = [];
+    await openAirport(page);
+    await page.route('**/api/travel/roll', async route => {
+      keys.push(route.request().headers()['idempotency-key']);
+      if (keys.length === 1) await route.abort('failed');
+      else await route.continue();
+    });
+    await page.getByRole('button', {name: '주사위 던지기'}).click();
+    await expect(page.getByRole('button', {name: '다시 던지기'})).toBeVisible();
+    const otherTab = await page.context().newPage();
+    const csrf = (await page.context().cookies()).find(cookie => cookie.name === 'XSRF-TOKEN')!.value;
+    const login = await otherTab.request.post('/api/auth/dev-login', {
+      data: {subject: `changed-roll-${Date.now()}`}, headers: {'X-XSRF-TOKEN': csrf},
+    });
+    expect(login.status()).toBe(200);
+    await otherTab.close();
+    await page.getByRole('button', {name: '다시 던지기'}).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  test('종료된 추첨 재응답은 항공권을 열지 않는다', async ({page}) => {
+    await openAirport(page);
+    let first = true;
+    await page.route('**/api/travel/roll', async route => {
+      const response = await route.fetch();
+      if (!first) {
+        await route.fulfill({response});
+        return;
+      }
+      first = false;
+      const trip = await response.json();
+      const csrf = (await page.context().cookies()).find(cookie => cookie.name === 'XSRF-TOKEN')!.value;
+      const ended = await page.request.post(`/api/travel/sessions/${trip.sessionId}/end`,
+        {headers: {'X-XSRF-TOKEN': csrf}});
+      expect(ended.status()).toBe(200);
+      await route.abort('failed');
+    });
+    await page.getByRole('button', {name: '주사위 던지기'}).click();
+    await page.getByRole('button', {name: '다시 던지기'}).click();
+    await expect(page.locator('.travel-notice.error')).toContainText('이미 끝난 여행이에요', {timeout: 5_000});
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(await storedTrip(page)).toBeNull();
+  });
+
+  test('회원 여행 중 로그아웃하면 계정 조회가 실패해도 공항과 비회원 상태를 표시한다', async ({page}) => {
+    await openAirport(page);
+    await devLogin(page, `logout-trip-${Date.now()}`);
+    const nickname = page.getByRole('dialog', {name: '닉네임 설정'});
+    await nickname.getByLabel('닉네임').fill('로그아웃 검증');
+    await nickname.getByRole('button', {name: '저장'}).click();
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const ticket = await rollUntil(page, 'travel');
+      if (!(await ticket.textContent())?.includes('꾸이년')) break;
+      await ticket.getByRole('button', {name: '닫기'}).click();
+    }
+    expect(await depart(page, false)).not.toBe('quy-nhon');
+    await page.route('**/api/auth/me', route => route.fulfill({status: 503, json: {code: 'INTERNAL_ERROR'}}));
+    await page.getByRole('button', {name: '설정'}).click();
+    await page.getByRole('button', {name: '내 계정'}).click();
+    await page.getByRole('button', {name: '로그아웃'}).click();
+    await expect(page.getByRole('button', {name: '로그인', exact: true})).toBeVisible({timeout: 6_000});
+    await expect(page.locator(airportScene)).toBeVisible();
+    await expect(page.getByRole('textbox', {name: '이곳에 남기고 싶은 이야기'})).toHaveCount(0);
+    expect(await storedTrip(page)).toBeNull();
+  });
+
+  test('탈퇴 확인을 열어 둔 탭에서 다른 계정으로 바뀌면 삭제하지 않는다', async ({page}) => {
+    await openAirport(page);
+    const subject = `withdraw-target-${Date.now()}`;
+    await devLogin(page, subject);
+    const nickname = page.getByRole('dialog', {name: '닉네임 설정'});
+    await nickname.getByLabel('닉네임').fill('처음 계정');
+    await nickname.getByRole('button', {name: '저장'}).click();
+    await page.getByRole('button', {name: '처음 계정'}).click();
+    await page.getByRole('button', {name: '회원 탈퇴'}).click();
+    const confirm = page.getByRole('dialog', {name: '회원 탈퇴'});
+    await expect(confirm).toContainText('처음 계정');
+    const otherTab = await page.context().newPage();
+    const csrf = (await page.context().cookies()).find(cookie => cookie.name === 'XSRF-TOKEN')!.value;
+    const login = await otherTab.request.post('/api/auth/dev-login', {
+      data: {subject: `different-${subject}`, nickname: '다른 계정'}, headers: {'X-XSRF-TOKEN': csrf},
+    });
+    expect(login.status()).toBe(200);
+    await otherTab.close();
+    await confirm.getByRole('button', {name: '탈퇴하기'}).click();
+    await expect(page.locator('.travel-notice.error')).toContainText('이전 탈퇴 요청을 취소했어요');
+    await expect(confirm).toHaveCount(0);
+    expect((await (await page.request.get('/api/auth/me')).json()).member.nickname).toBe('다른 계정');
+  });
+
   test('회원 탈퇴는 최근 로그인이면 바로 끝나고 비회원으로 돌아간다', async ({page}) => {
     const subject = `withdraw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     await openAirport(page);

@@ -62,7 +62,7 @@ public class AuthController {
         }
     }
 
-    public record MeResponse(boolean authenticated, MemberView member, List<String> loginProviders) {}
+    public record MeResponse(boolean authenticated, MemberView member, List<String> loginProviders, String rollSubject) {}
 
     public record MemberResponse(MemberView member) {}
 
@@ -76,10 +76,10 @@ public class AuthController {
     @GetMapping("/me")
     public MeResponse me(HttpServletRequest request, HttpServletResponse response, CsrfToken csrf) {
         csrf.getToken(); // 지연 생성되는 토큰을 읽어 이 응답에 쿠키가 실리게 한다.
-        guests.ensure(request, response);
-        Viewer viewer = viewers.resolve(request);
+        String guestHash = guests.ensure(request, response);
+        Viewer viewer = viewers.resolve(request).withGuestHash(guestHash);
         return new MeResponse(viewer.isMember(), viewer.isMember() ? MemberView.of(viewer.member()) : null,
-                registrations.configuredProviders());
+                registrations.configuredProviders(), viewer.rollSubject());
     }
 
     @PatchMapping("/me")

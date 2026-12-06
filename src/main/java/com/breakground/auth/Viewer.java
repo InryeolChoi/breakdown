@@ -29,6 +29,11 @@ public record Viewer(Member member, Instant authenticatedAt, String guestHash) {
         return TravelOwner.guest(guestHash);
     }
 
+    /** Browser continuity hint only. It never grants travel ownership. */
+    public String rollSubject() {
+        return isMember() ? "member:" + memberId() : "guest:" + GuestIdentity.hash("roll-subject:" + guestHash);
+    }
+
     public Viewer withGuestHash(String hash) {
         return new Viewer(member, authenticatedAt, hash);
     }

@@ -191,7 +191,8 @@ class BubbleApiTest {
         author.perform(reportBubble(reporterOnly, "탈퇴자가 접수한 신고"));
         String memberId = jdbc.queryForObject("select member_id::text from bubble where id = ?::uuid", String.class, id);
 
-        assertEquals(204, author.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/auth/me"))
+        assertEquals(204, author.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/auth/me")
+                        .header("X-Withdrawal-Member-Id", memberId))
                 .getResponse().getStatus());
         assertEquals(0, jdbc.queryForObject("select count(*) from bubble where member_id = ?::bigint", Integer.class, memberId));
         assertEquals(0, jdbc.queryForObject("select count(*) from bubble_report where reporter_member_id = ?::bigint", Integer.class, memberId));

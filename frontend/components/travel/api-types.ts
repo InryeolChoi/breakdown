@@ -2,7 +2,7 @@
 // (`docs/v2/API_CONTRACT.md` in `v2/backend`); the mock imitates the same shapes and codes.
 
 export type Member = {id: string; nickname: string; provider?: string};
-export type Me = {authenticated: boolean; member: Member | null; loginProviders: string[]};
+export type Me = {authenticated: boolean; member: Member | null; loginProviders: string[]; rollSubject: string};
 
 export type CatalogItem = {
   slug: string;
@@ -54,7 +54,7 @@ export type TravelApi = {
   me(): Promise<Me>;
   destinations(): Promise<CatalogItem[]>;
   /** `key` is the Idempotency-Key; `testOutcome` is honoured only by the development mock. */
-  roll(input: {key: string; testOutcome?: string}): Promise<TravelSession>;
+  roll(input: {key: string; subject?: string; testOutcome?: string}): Promise<TravelSession>;
   session(id: string): Promise<TravelSession>;
   end(id: string): Promise<TravelSession>;
   bubbles(slug: string, limit?: number): Promise<Bubble[]>;

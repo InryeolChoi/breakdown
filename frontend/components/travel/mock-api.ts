@@ -79,7 +79,7 @@ export const mockApi: TravelApi = {
   mode: 'mock',
   async me() {
     const member = read().member;
-    return {authenticated: !!member, member, loginProviders: []};
+    return {authenticated: !!member, member, loginProviders: [], rollSubject: member ? `member:${member.id}` : 'guest'};
   },
   demoAccount,
   async setNickname(nickname) {

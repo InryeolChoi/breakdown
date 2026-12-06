@@ -18,6 +18,7 @@ public enum ErrorCode {
     SESSION_NOT_FOUND(HttpStatus.NOT_FOUND, "항공권을 찾을 수 없어요."),
     BUBBLE_NOT_FOUND(HttpStatus.NOT_FOUND, "메시지를 찾을 수 없어요."),
     NOT_FOUND(HttpStatus.NOT_FOUND, "찾을 수 없어요."),
+    ROLL_SUBJECT_CHANGED(HttpStatus.CONFLICT, "여행 주체가 바뀌었어요. 주사위를 다시 던져 주세요."),
     WITHDRAWAL_ACCOUNT_CHANGED(HttpStatus.CONFLICT, "계정이 바뀌었어요. 탈퇴하려는 계정을 다시 확인해 주세요."),
     ALREADY_REPORTED(HttpStatus.CONFLICT, "이미 신고한 메시지예요."),
     SESSION_ENDED(HttpStatus.GONE, "이미 끝난 여행이에요."),

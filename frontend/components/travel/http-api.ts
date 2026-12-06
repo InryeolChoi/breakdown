@@ -66,7 +66,9 @@ export const httpApi: TravelApi = {
   async destinations() {
     return (await json<{items: CatalogItem[]}>('GET', '/destinations')).items;
   },
-  roll: ({key}) => json<TravelSession>('POST', '/travel/roll', {headers: {'Idempotency-Key': key}}),
+  roll: ({key, subject}) => json<TravelSession>('POST', '/travel/roll', {
+    headers: subject === undefined ? {'Idempotency-Key': key} : {'Idempotency-Key': key, 'X-Roll-Subject': subject},
+  }),
   session: id => json<TravelSession>('GET', `/travel/sessions/${encodeURIComponent(id)}`),
   end: id => json<TravelSession>('POST', `/travel/sessions/${encodeURIComponent(id)}/end`),
   async bubbles(slug, limit = 5) {

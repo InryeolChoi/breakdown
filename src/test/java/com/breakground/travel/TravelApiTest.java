@@ -107,6 +107,20 @@ class TravelApiTest {
     }
 
     @Test
+    void aRetrySubjectFromBeforeChangingAccountCannotCreateATrip() throws Exception {
+        TestBrowser browser = v2.guest();
+        String guestSubject = read(browser.perform(get("/auth/me")), "$.rollSubject");
+        v2.login(browser, "changed-roll");
+        UUID key = UUID.randomUUID();
+        MvcResult changed = browser.perform(roll(key).header("X-Roll-Subject", guestSubject));
+        assertEquals(409, changed.getResponse().getStatus());
+        assertEquals("ROLL_SUBJECT_CHANGED", read(changed, "$.code"));
+        assertEquals(0, countSessionsWithKey(key));
+        String memberSubject = read(browser.perform(get("/auth/me")), "$.rollSubject");
+        assertEquals(201, browser.perform(roll(key).header("X-Roll-Subject", memberSubject)).getResponse().getStatus());
+    }
+
+    @Test
     void guestsOnlyEverDrawQuyNhonWhateverTheClientSends() throws Exception {
         random.script(3, 0);
         MvcResult result = v2.guest().perform(roll(UUID.randomUUID())
@@ -329,18 +343,40 @@ class TravelApiTest {
     }
 
     @Test
+    void aReplacementNeverEndsAnExistingTripBeforeItsStart() throws Exception {
+        TestBrowser guest = v2.guest();
+        String first = read(guest.perform(roll(UUID.randomUUID())), "$.sessionId");
+        clock.set(now.minusMinutes(1));
+        assertEquals(201, guest.perform(roll(UUID.randomUUID())).getResponse().getStatus());
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from travel_session where id = ?::uuid and ended_at = started_at and end_reason = 'REPLACED'
+                """, Integer.class, first));
+    }
+
+    @Test
     void manualEndDoesNotOverwriteAConcurrentReplacement() throws Exception {
+        assertEndPreservesConcurrentClosure("REPLACED", "2026-12-06T03:05:00Z");
+    }
+
+    @Test
+    void manualEndDoesNotOverwriteAConcurrentExpiry() throws Exception {
+        assertEndPreservesConcurrentClosure("EXPIRED", "2026-12-06T15:00:00Z");
+    }
+
+    private void assertEndPreservesConcurrentClosure(String reason, String firstEnd) throws Exception {
         TestBrowser guest = v2.guest();
         String id = read(guest.perform(roll(UUID.randomUUID())), "$.sessionId");
-        clock.set(now.plusMinutes(10));
+        clock.set(now.plusHours(12).plusMinutes(10));
         try (ExecutorService pool = Executors.newSingleThreadExecutor();
              var connection = jdbc.getDataSource().getConnection()) {
             connection.setAutoCommit(false);
             try (var replacement = connection.prepareStatement("""
-                    update travel_session set ended_at = started_at + interval '5 minutes', end_reason = 'REPLACED'
+                    update travel_session set ended_at = ?::timestamptz, end_reason = ?
                     where id = ?::uuid
                     """)) {
-                replacement.setString(1, id);
+                replacement.setString(1, firstEnd);
+                replacement.setString(2, reason);
+                replacement.setString(3, id);
                 assertEquals(1, replacement.executeUpdate());
             }
             Future<MvcResult> end = pool.submit(() -> guest.perform(post("/travel/sessions/" + id + "/end")));
@@ -361,9 +397,9 @@ class TravelApiTest {
             }
             MvcResult result = end.get(10, TimeUnit.SECONDS);
             assertEquals(200, result.getResponse().getStatus());
-            assertEquals("2026-12-06T03:05:00Z", read(result, "$.endedAt"));
+            assertEquals(firstEnd, read(result, "$.endedAt"));
         }
-        assertEquals("REPLACED", jdbc.queryForObject("select end_reason from travel_session where id = ?::uuid", String.class, id));
+        assertEquals(reason, jdbc.queryForObject("select end_reason from travel_session where id = ?::uuid", String.class, id));
     }
 
     @Test
