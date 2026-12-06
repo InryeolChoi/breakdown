@@ -15,12 +15,14 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -38,17 +40,19 @@ public class AuthController {
     private final OAuthClientRegistrations registrations;
     private final SecurityContextRepository contexts;
     private final AuthProperties properties;
+    private final CookieCsrfTokenRepository csrfTokens;
     private final Clock clock;
 
     public AuthController(ViewerResolver viewers, GuestIdentity guests, MemberService members,
                           OAuthClientRegistrations registrations, SecurityContextRepository contexts,
-                          AuthProperties properties, Clock clock) {
+                          AuthProperties properties, CookieCsrfTokenRepository csrfTokens, Clock clock) {
         this.viewers = viewers;
         this.guests = guests;
         this.members = members;
         this.registrations = registrations;
         this.contexts = contexts;
         this.properties = properties;
+        this.csrfTokens = csrfTokens;
         this.clock = clock;
     }
 
@@ -86,14 +90,23 @@ public class AuthController {
     }
 
     @DeleteMapping("/me")
-    public ResponseEntity<Void> withdraw(HttpServletRequest request, HttpServletResponse response) {
+    public ResponseEntity<Void> withdraw(
+            @RequestHeader(value = "X-Withdrawal-Member-Id", required = false) String targetMemberId,
+            HttpServletRequest request, HttpServletResponse response) {
         Viewer viewer = requireMember(request);
+        if (targetMemberId == null || targetMemberId.isBlank()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST);
+        }
+        if (!viewer.memberId().toString().equals(targetMemberId)) {
+            throw new ApiException(ErrorCode.WITHDRAWAL_ACCOUNT_CHANGED);
+        }
         Instant now = clock.instant();
         if (viewer.authenticatedAt() == null
                 || viewer.authenticatedAt().plus(properties.reauthenticationWindow()).isBefore(now)) {
             throw new ApiException(ErrorCode.REAUTHENTICATION_REQUIRED);
         }
         members.withdraw(viewer.memberId());
+        csrfTokens.saveToken(null, request, response);
         SecurityContextHolder.clearContext();
         HttpSession session = request.getSession(false);
         if (session != null) {

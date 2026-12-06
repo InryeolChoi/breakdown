@@ -139,7 +139,7 @@ class V2SecurityTest {
         TestBrowser browser = new TestBrowser(mvc).boot();
         String id = read(browser.perform(devLogin("test-erin-" + System.nanoTime())), "$.member.id");
         clock.set(now.plusMinutes(11));
-        MvcResult stale = browser.perform(delete("/auth/me"));
+        MvcResult stale = browser.perform(delete("/auth/me").header("X-Withdrawal-Member-Id", id));
         assertEquals(401, stale.getResponse().getStatus());
         assertEquals("REAUTHENTICATION_REQUIRED", read(stale, "$.code"));
         assertTrue(members.existsById(Long.valueOf(id)));
@@ -147,9 +147,39 @@ class V2SecurityTest {
         browser.perform(devLogin("test-erin-again-" + System.nanoTime()));
         TestBrowser fresh = new TestBrowser(mvc).boot();
         String freshId = read(fresh.perform(devLogin("test-frank-" + System.nanoTime())), "$.member.id");
-        assertEquals(204, fresh.perform(delete("/auth/me")).getResponse().getStatus());
+        String oldCsrf = fresh.cookie("XSRF-TOKEN");
+        assertNotNull(oldCsrf);
+        assertEquals(204, fresh.perform(delete("/auth/me").header("X-Withdrawal-Member-Id", freshId)).getResponse().getStatus());
+        assertNull(fresh.cookie("XSRF-TOKEN"));
         assertFalse(members.existsById(Long.valueOf(freshId)));
         assertEquals(false, read(fresh.perform(get("/auth/me")), "$.authenticated"));
+        assertNotNull(fresh.cookie("XSRF-TOKEN"));
+        assertNotEquals(oldCsrf, fresh.cookie("XSRF-TOKEN"));
+    }
+
+    @Test
+    void anotherTabsLoginCannotRetargetAWithdrawal() throws Exception {
+        TestBrowser originalTab = new TestBrowser(mvc).boot();
+        String firstSubject = "test-withdraw-first-" + System.nanoTime();
+        String firstId = read(originalTab.perform(devLogin(firstSubject)), "$.member.id");
+        clock.set(now.plusMinutes(11));
+        assertEquals("REAUTHENTICATION_REQUIRED", read(originalTab.perform(
+                delete("/auth/me").header("X-Withdrawal-Member-Id", firstId)), "$.code"));
+
+        TestBrowser otherTab = originalTab.anotherTab();
+        String secondId = read(otherTab.perform(devLogin("test-withdraw-second-" + System.nanoTime())), "$.member.id");
+        assertNotEquals(firstId, secondId);
+        MvcResult mismatch = originalTab.perform(delete("/auth/me").header("X-Withdrawal-Member-Id", firstId));
+        assertEquals(409, mismatch.getResponse().getStatus());
+        assertEquals("WITHDRAWAL_ACCOUNT_CHANGED", read(mismatch, "$.code"));
+        assertTrue(members.existsById(Long.valueOf(firstId)));
+        assertTrue(members.existsById(Long.valueOf(secondId)));
+
+        originalTab.perform(devLogin(firstSubject));
+        assertEquals(204, originalTab.perform(delete("/auth/me")
+                .header("X-Withdrawal-Member-Id", firstId)).getResponse().getStatus());
+        assertFalse(members.existsById(Long.valueOf(firstId)));
+        assertTrue(members.existsById(Long.valueOf(secondId)));
     }
 
     @Test

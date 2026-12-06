@@ -82,8 +82,8 @@ export const httpApi: TravelApi = {
   async logout() {
     await request('POST', '/auth/logout');
   },
-  async withdraw() {
-    await request('DELETE', '/auth/me');
+  async withdraw(memberId) {
+    await request('DELETE', '/auth/me', {headers: {'X-Withdrawal-Member-Id': memberId}});
   },
   loginUrl: provider => `${base}/oauth2/authorization/${encodeURIComponent(provider)}`,
   devLogin: devLoginEnabled

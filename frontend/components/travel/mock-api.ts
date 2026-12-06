@@ -93,9 +93,10 @@ export const mockApi: TravelApi = {
     return store.member;
   },
   async logout() { const store = read(); store.member = null; write(store); },
-  async withdraw() {
+  async withdraw(memberId) {
     const store = read();
     if (!store.member) throw new ApiError(401, 'AUTHENTICATION_REQUIRED', '로그인이 필요해요.');
+    if (store.member.id !== memberId) throw new ApiError(409, 'WITHDRAWAL_ACCOUNT_CHANGED', '계정이 바뀌었어요.');
     store.profiles = store.profiles?.filter(profile => profile.id !== store.member!.id);
     store.member = null;
     write(store);

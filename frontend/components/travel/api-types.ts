@@ -62,7 +62,7 @@ export type TravelApi = {
   reportBubble(id: string, input: {reason: string}): Promise<void>;
   setNickname(nickname: string): Promise<Member>;
   logout(): Promise<void>;
-  withdraw(): Promise<void>;
+  withdraw(memberId: string): Promise<void>;
   /** Where the browser goes to start a social login. */
   loginUrl(provider: string): string;
   /** Development login without a social provider. Undefined in production builds. */

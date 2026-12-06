@@ -54,6 +54,7 @@ export default function TravelApp() {
   const [member, setMember] = useState<Member | null>(null);
   const [providers, setProviders] = useState<string[]>([]);
   const [account, setAccount] = useState<Account>();
+  const [withdrawTarget, setWithdrawTarget] = useState<Member>();
   const [cafeMenu, setCafeMenu] = useState<{prompt: string; title?: string; items?: {name: string; color: string}[]}>();
   const [board, setBoard] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -208,12 +209,17 @@ export default function TravelApp() {
     const params = new URLSearchParams(window.location.search);
     const login = params.get('login');
     if (!login) return;
-    let withdrawing = false;
-    try { withdrawing = sessionStorage.getItem(withdrawKey) === 'true'; sessionStorage.removeItem(withdrawKey); }
+    let withdrawing: string | null = null;
+    try { withdrawing = sessionStorage.getItem(withdrawKey); sessionStorage.removeItem(withdrawKey); }
     catch { /* No pending withdrawal. */ }
     if (login === 'failed') setNotice('로그인하지 못했어요. 다시 시도해 주세요.');
     else if (login === 'success' && current) {
-      if (withdrawing) setAccount('withdraw');
+      if (withdrawing === current.id) {
+        setWithdrawTarget(current);
+        setAccount('withdraw');
+      } else if (withdrawing) {
+        setNotice('계정이 바뀌어 이전 탈퇴 요청을 취소했어요.');
+      }
       else if (params.get('newMember') === 'true') setAccount('nickname');
     }
     params.delete('login');
@@ -479,9 +485,15 @@ export default function TravelApp() {
           try { await travelApi.logout(); setAccount(undefined); await refreshAccount(); }
           catch (error) { setNotice(apiError(error).message); }
         }}>로그아웃</button>
-        <button className="travel-control" onClick={() => setAccount('withdraw')}>회원 탈퇴</button></div> :
+        <button className="travel-control" onClick={() => { setWithdrawTarget(member); setAccount('withdraw'); }}>회원 탈퇴</button></div> :
       account === 'nickname' && member ? <NicknameForm current={member.nickname} onDone={next => { setMember(next); setAccount(undefined); }}/> :
-      account === 'withdraw' && member ? <WithdrawForm member={member} providers={providers} onDone={async () => {
+      account === 'withdraw' && withdrawTarget ? <WithdrawForm member={withdrawTarget} providers={providers}
+        onMismatch={() => {
+          setWithdrawTarget(undefined);
+          setAccount(undefined);
+          setNotice('계정이 바뀌어 이전 탈퇴 요청을 취소했어요.');
+          void refreshAccount().catch(() => undefined);
+        }} onDone={async () => {
         setAccount(undefined);
         setNotice('탈퇴했어요. 남긴 비눗방울과 여행 기록을 지웠어요.');
         await refreshAccount().catch(() => undefined);
@@ -566,19 +578,23 @@ function NicknameForm({current, onDone}: {current: string; onDone: (member: Memb
 }
 
 /** Withdrawal needs a login from the last 10 minutes; otherwise the server asks for a fresh social login first. */
-function WithdrawForm({member, providers, onDone}: {member: Member; providers: string[]; onDone: () => void}) {
+function WithdrawForm({member, providers, onDone, onMismatch}: {member: Member; providers: string[]; onDone: () => void; onMismatch: () => void}) {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   async function withdraw() {
     setPending(true);
     try {
-      await travelApi.withdraw();
+      await travelApi.withdraw(member.id);
       onDone();
     } catch (failure) {
       const reason = apiError(failure);
+      if (reason.code === 'WITHDRAWAL_ACCOUNT_CHANGED') {
+        onMismatch();
+        return;
+      }
       const provider = member.provider?.toLowerCase();
       if (reason.code === 'REAUTHENTICATION_REQUIRED' && provider && providers.includes(provider)) {
-        try { sessionStorage.setItem(withdrawKey, 'true'); } catch { /* The user can start again after login. */ }
+        try { sessionStorage.setItem(withdrawKey, member.id); } catch { /* The user can start again after login. */ }
         window.location.href = travelApi.loginUrl(provider);
         return;
       }
@@ -587,6 +603,7 @@ function WithdrawForm({member, providers, onDone}: {member: Member; providers: s
     }
   }
   return <div className="travel-form">
+    <p>삭제 대상 계정: <strong>{member.nickname}</strong>{member.provider && ` (${member.provider})`}</p>
     <p>탈퇴하면 계정과 남긴 비눗방울, 회원 여행 기록이 지워져요. 되돌릴 수 없어요.</p>
     {error && <p role="alert">{error}</p>}
     <button className="travel-primary" disabled={pending} onClick={withdraw}>탈퇴하기</button>

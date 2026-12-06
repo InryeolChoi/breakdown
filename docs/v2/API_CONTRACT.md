@@ -38,6 +38,7 @@
 | 400 | `INVALID_REPORT_REASON` | 신고 사유 규칙 위반 | 입력 안내 |
 | 400 | `CANNOT_REPORT_OWN_BUBBLE` | 자기 비눗방울 신고 | 안내 |
 | 401 | `AUTHENTICATION_REQUIRED` | 로그인 필요(비회원의 작성, 로그아웃 상태의 회원 세션 조회 등) | 로그인 안내. **여행 세션 키는 유지** |
+| 409 | `WITHDRAWAL_ACCOUNT_CHANGED` | 탈퇴 확인 당시 계정과 현재 로그인 계정이 다름 | 탈퇴 의도를 폐기하고 계정 변경을 안내 |
 | 401 | `REAUTHENTICATION_REQUIRED` | 탈퇴 전 최근 로그인 필요 | 소셜 로그인을 다시 거친 뒤 재시도 |
 | 403 | `CSRF_INVALID` | CSRF 토큰 없음·불일치 | `GET /api/auth/me`로 토큰을 새로 받고 1회 재시도 |
 | 403 | `DESTINATION_FORBIDDEN` | 현재 사용자에게 여행지 접근 권한 없음 | 세션 복구 중이면 종료 후 공항, 그 외엔 안내 |
@@ -120,7 +121,9 @@ CSRF 필요. 로그인 세션을 무효화하고 `204`. `BREAKDOZE_SESSION`과 `
 
 ### `DELETE /api/auth/me` — 회원 탈퇴
 
-회원 전용, CSRF 필요. **로그인한 지 10분 이내**여야 한다. 아니면 `401 REAUTHENTICATION_REQUIRED` → 프런트는 탈퇴 의도를 `sessionStorage`에 적고 소셜 로그인을 다시 거친 뒤 재요청한다.
+회원 전용이며 CSRF가 필요하다. `X-Withdrawal-Member-Id`에 탈퇴 확인 화면을 처음 연 회원 ID를 보낸다. 누락은 `400 INVALID_REQUEST`, 인증 주체와 다르면 `409 WITHDRAWAL_ACCOUNT_CHANGED`다. 서버는 일치한 인증 주체만 삭제한다.
+
+최근 10분 이내 로그인 기록이 없으면 `401 REAUTHENTICATION_REQUIRED`다. 프런트는 원래 회원 ID를 탭에 보존하고, 재인증 뒤 `/auth/me`의 회원 ID와 같을 때만 대상 계정을 표시한 확인 화면을 다시 연다. 다른 계정으로 로그인했거나 서버에서 불일치를 받으면 이전 의도를 폐기한다.
 
 성공 시 `204`이며, 같은 트랜잭션에서 회원 행, 작성한 비눗방울, 회원 소유 여행 세션, 회원이 접수한 신고를 삭제하고 로그인 세션을 무효화한다. 다른 사람이 이 회원의 비눗방울을 신고하며 복사한 증거는 작성자 연결을 끊고 증거 보존 기한(30일)까지 남는다. 다른 기기의 로그인 세션은 다음 요청부터 비회원으로 처리된다. 서버는 제공자 토큰을 저장하지 않으므로 별도로 철회할 것이 없다.
 
