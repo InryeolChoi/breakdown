@@ -58,6 +58,18 @@ async function depart(page: Page, cancelled: boolean) {
   return (await scene.getAttribute('data-scene'))!;
 }
 
+async function departForMemberDestination(page: Page) {
+  for (let attempt = 0; attempt < 24; attempt++) {
+    const ticket = await rollUntil(page, 'travel');
+    if (!(await ticket.textContent())?.includes('꾸이년')) {
+      expect(await depart(page, false)).not.toBe('quy-nhon');
+      return;
+    }
+    await ticket.getByRole('button', {name: '닫기'}).click();
+  }
+  throw new Error('no member-only destination in 24 normal rolls');
+}
+
 const storedTrip = (page: Page) => page.evaluate(key => sessionStorage.getItem(key), tripKey);
 
 async function sessionStatus(request: APIRequestContext, id: string) {
@@ -429,13 +441,9 @@ test.describe('development server, member through the development login', () => 
     const nickname = page.getByRole('dialog', {name: '닉네임 설정'});
     await nickname.getByLabel('닉네임').fill('로그아웃 검증');
     await nickname.getByRole('button', {name: '저장'}).click();
-    for (let attempt = 0; attempt < 24; attempt++) {
-      const ticket = await rollUntil(page, 'travel');
-      if (!(await ticket.textContent())?.includes('꾸이년')) break;
-      await ticket.getByRole('button', {name: '닫기'}).click();
-    }
-    expect(await depart(page, false)).not.toBe('quy-nhon');
-    await page.route('**/api/auth/me', route => route.fulfill({status: 503, json: {code: 'INTERNAL_ERROR'}}));
+    await departForMemberDestination(page);
+    await page.route('**/api/auth/me', route => route.request().method() === 'GET'
+      ? route.fulfill({status: 503, json: {code: 'INTERNAL_ERROR'}}) : route.continue());
     await page.getByRole('button', {name: '설정'}).click();
     await page.getByRole('button', {name: '내 계정'}).click();
     await page.getByRole('button', {name: '로그아웃'}).click();
@@ -476,11 +484,22 @@ test.describe('development server, member through the development login', () => 
     const nickname = page.getByRole('dialog', {name: '닉네임 설정'});
     await nickname.getByLabel('닉네임').fill('떠날 사람');
     await nickname.getByRole('button', {name: '저장'}).click();
-    await page.getByRole('button', {name: '떠날 사람'}).click();
+    await departForMemberDestination(page);
+    await page.route('**/api/auth/me', route => route.request().method() === 'GET'
+      ? route.fulfill({status: 503, json: {code: 'INTERNAL_ERROR'}}) : route.continue());
+    await page.getByRole('button', {name: '설정'}).click();
+    await page.getByRole('button', {name: '내 계정'}).click();
     await page.getByRole('button', {name: '회원 탈퇴'}).click();
+    const deleted = page.waitForResponse(response =>
+      response.url().endsWith('/api/auth/me') && response.request().method() === 'DELETE');
     await page.getByRole('dialog', {name: '회원 탈퇴'}).getByRole('button', {name: '탈퇴하기'}).click();
+    expect((await deleted).status()).toBe(204);
     await expect(page.locator('.travel-notice.error')).toContainText('탈퇴했어요');
     await expect(page.getByRole('button', {name: '로그인', exact: true})).toBeVisible();
+    await expect(page.locator(airportScene)).toBeVisible();
+    await expect(page.getByRole('textbox', {name: '이곳에 남기고 싶은 이야기'})).toHaveCount(0);
+    expect(await storedTrip(page)).toBeNull();
+    await page.unroute('**/api/auth/me');
     const me = await (await page.request.get('/api/auth/me')).json();
     expect(me.authenticated).toBe(false);
   });
