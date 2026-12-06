@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import {useCallback, useEffect, useRef, useState, type FormEvent} from 'react';
-import {destinations, travelPolicy, type SceneKey, type Slug} from './catalog';
+import {destinations, diceFace, playableDestination, travelPolicy, type SceneKey, type Slug} from './catalog';
 import {arrivals} from './arrivals';
 import {travelApi, type Member, type TravelSession} from './mock-api';
 import {startAmbience} from './ambience';
@@ -64,14 +64,16 @@ export default function TravelApp() {
         if (id) {
           const result = await travelApi.session(id).catch(() => undefined);
           if (!active) return;
-          const destination = result && places.find(place => place.slug === result.destination.slug);
+          // The server may still list a place this build has no scene for; reopen only what renders here.
+          const destination = playableDestination(result?.destination, places);
           if (result && !result.endedAt && destination) {
             setTrip({...result, destination});
             setStage('arrived');
           } else {
             sessionStorage.removeItem(activeKey);
             if (result && !result.endedAt) {
-              await travelApi.end(id);
+              // The key is already gone, so a failed end can't bring this trip back on the next reload.
+              await travelApi.end(id).catch(() => undefined);
               if (active) setNotice('이 여행지는 더 이상 열리지 않아요. 공항에서 다시 출발해 주세요.');
             }
           }
@@ -149,8 +151,17 @@ export default function TravelApp() {
     try {
       const delay = matchMedia('(prefers-reduced-motion: reduce)').matches ? 200 : 740;
       const [result] = await Promise.all([travelApi.roll({testOutcome}), new Promise(resolve => setTimeout(resolve, delay))]);
+      // The server already applied access rules to the roll; check only that this build can render it.
+      const destination = playableDestination(result.destination);
+      if (!destination) {
+        await travelApi.end(result.sessionId).catch(() => undefined);
+        control.current?.showDice(null);
+        setNotice('지금은 이 여행지로 출발할 수 없어요. 주사위를 다시 던져 주세요.');
+        setStage('airport');
+        return;
+      }
       control.current?.showDice(result.diceFace);
-      setTrip(result);
+      setTrip({...result, destination});
       setStage('ticket');
     } catch (error) {
       control.current?.showDice(null);
@@ -168,17 +179,17 @@ export default function TravelApp() {
     if (!trip || leaving) return;
     setLeaving(true);
     setNotice('');
-    try {
-      await travelApi.end(trip.sessionId);
-      try { sessionStorage.removeItem(activeKey); } catch { /* The ended session won't be restored. */ }
-      control.current?.showDice(null);
-      setTrip(undefined);
-      setFeedback('');
-      setCafeMenu(undefined);
-      setActivity(undefined);
-      setStage('airport');
-    } catch (error) { setNotice((error as Error).message); }
-    finally { setLeaving(false); }
+    // Leave even when the server can't record the end. Dropping the key first means a session the
+    // server still holds open is not restored on every reload; the server counts it as unfinished.
+    try { sessionStorage.removeItem(activeKey); } catch { /* Nothing to restore from. */ }
+    await travelApi.end(trip.sessionId).catch(() => undefined);
+    control.current?.showDice(null);
+    setTrip(undefined);
+    setFeedback('');
+    setCafeMenu(undefined);
+    setActivity(undefined);
+    setStage('airport');
+    setLeaving(false);
   }
 
   function action(spot: Spot) {
@@ -247,10 +258,13 @@ export default function TravelApp() {
       <button className="travel-control mobile-board" aria-expanded={board} onClick={() => setBoard(value => !value)}>출국 전광판 {board ? '닫기' : '보기'}</button>
       <div className="board-content">
         <h2><span aria-hidden="true">↗</span> 출국 전광판 <small>Departures</small></h2>
-        <ol>{catalog.filter(place => place.slug !== 'stay-home').map((place, i) => {
+        <ol>{catalog.flatMap(item => {
+          const place = playableDestination(item);
+          return place && place.slug !== 'stay-home' ? [place] : [];
+        }).map(place => {
           const available = travelPolicy.available.includes(place.slug) && (member || place.slug === travelPolicy.freeDestination);
           return <li key={place.slug} data-ready={available}>
-            <span>{diceGlyphs[i]}</span><strong>{place.name}</strong><small>{available ? '탑승 가능' : '준비 중'}</small>
+            <span>{diceGlyphs[diceFace(place.slug)! - 1]}</span><strong>{place.name}</strong><small>{available ? '탑승 가능' : '준비 중'}</small>
           </li>;
         })}</ol>
         {stage === 'ticket' && cancelled && <p className="board-cancelled">오늘의 항공편 결항</p>}
