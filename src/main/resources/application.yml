@@ -30,3 +30,30 @@ rate-limit:
     capacity: 10
     window: 10m
   room-connections: 200
+
+server:
+  servlet:
+    session:
+      # V2 회원 로그인 세션. 단일 인스턴스 메모리 세션이므로 재시작 시 다시 로그인한다.
+      timeout: 7d
+      cookie:
+        name: BREAKDOZE_SESSION
+        http-only: true
+        same-site: lax
+        max-age: 7d
+
+breakdoze:
+  auth:
+    # 브라우저가 보는 사이트 주소. 운영은 BREAKDOZE_PUBLIC_URL=https://breakdoze.com
+    public-url: ${BREAKDOZE_PUBLIC_URL:http://127.0.0.1:13000}
+    dev-login-enabled: ${BREAKDOZE_DEV_LOGIN_ENABLED:false}
+    reauthentication-window: 10m
+    guest-cookie-max-age: 180d
+    google:
+      client-id: ${BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID:}
+      client-secret: ${BREAKDOZE_OAUTH_GOOGLE_CLIENT_SECRET:}
+    apple:
+      client-id: ${BREAKDOZE_OAUTH_APPLE_CLIENT_ID:}
+      team-id: ${BREAKDOZE_OAUTH_APPLE_TEAM_ID:}
+      key-id: ${BREAKDOZE_OAUTH_APPLE_KEY_ID:}
+      private-key: ${BREAKDOZE_OAUTH_APPLE_PRIVATE_KEY:}

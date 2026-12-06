@@ -13,3 +13,7 @@ rate-limit:
     capacity: 100000
     window: 10m
   room-connections: 100000
+breakdoze:
+  auth:
+    public-url: http://127.0.0.1:13000
+    dev-login-enabled: true
