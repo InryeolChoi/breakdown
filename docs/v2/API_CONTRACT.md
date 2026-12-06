@@ -210,7 +210,7 @@ roll ──▶ ACTIVE ──(POST end)──────────────
 
 오류: `400 IDEMPOTENCY_KEY_REQUIRED`, `403 CSRF_INVALID`, `429 RATE_LIMITED`, `503 NO_DESTINATION_AVAILABLE`.
 
-브라우저는 초기화 응답의 `rollSubject`를 `X-Roll-Subject`로 보낸다. 쿠키의 현재 주체와 다르면 서버는 `409 ROLL_SUBJECT_CHANGED`를 반환하고 세션을 만들지 않는다. 탭은 미완료 키를 주체와 함께 보관하고 네트워크 오류, 5xx, 429 후 같은 주체에만 재시도한다. 재시도의 `endedAt`이 있으면 새 항공권을 열지 않는다.
+브라우저는 추첨 직전에 `/auth/me`를 조회하고 응답의 `rollSubject`를 `X-Roll-Subject`로 보낸다. 쿠키의 현재 주체와 다르면 서버는 `409 ROLL_SUBJECT_CHANGED`를 반환하고 세션을 만들지 않는다. 탭은 미완료 키를 주체와 함께 보관하고 네트워크 오류, 5xx, 429 후 같은 주체에만 재시도한다. 재시도의 `endedAt`이 있으면 새 항공권을 열지 않는다.
 
 ### `GET /api/travel/sessions/{id}` — 조회·복구
 
