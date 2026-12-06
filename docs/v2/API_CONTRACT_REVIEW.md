@@ -1,5 +1,7 @@
 # Breakdoze V2 API 계약 검토
 
+> 2026-12-07: 이 검토는 `v2/backend`의 확정 계약 `docs/v2/API_CONTRACT.md`(`51abe52`)로 대체됐다. 프런트 연동 결과는 [핸드오프](PHASE_1_HANDOFF.md#실제-백엔드-연동-2026-12-07)에 있다.
+
 2026-12-03. 프런트 [API 계약 초안](../../API_CONTRACT.md)과 [Phase 1 Mock](../../frontend/components/travel/mock-api.ts)을 백엔드 `v2/backend` 커밋 `d36301ae675260ccf7893d77f253e1f02be43a44`의 문서 다섯 개와 읽기 전용으로 비교했다. 백엔드 경로는 해당 커밋의 `docs/v2/` 기준이다. 백엔드 제안은 합의 전이며, 아래 연동안은 사용자 피드백과 양측 확인을 위한 초안이다.
 
 ## 1. 이미 일치하는 요구사항
