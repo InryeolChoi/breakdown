@@ -14,12 +14,18 @@ test.setTimeout(150_000);
 
 const tripKey = 'breakdoze-current-trip';
 
-/** Changes the catalog in the throwaway integration database (LIVE_V2_DB), never a shared one. */
+/**
+ * Changes the catalog in the throwaway integration database (LIVE_V2_DB), never a shared one.
+ * Runs psql in the local Docker container, or directly with the PG* environment when
+ * LIVE_V2_PG_CONTAINER is empty (CI's PostgreSQL service).
+ */
 function catalogSql(sql: string) {
   const database = process.env.LIVE_V2_DB;
   if (!database || !/_it$/.test(database)) throw new Error('LIVE_V2_DB must name the *_it integration database');
-  execFileSync('docker', ['exec', process.env.LIVE_V2_PG_CONTAINER ?? 'breakground-postgres',
-    'psql', '-U', 'breakground', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c', sql]);
+  const container = process.env.LIVE_V2_PG_CONTAINER ?? 'breakground-postgres';
+  const psql = ['psql', '-X', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c', sql];
+  if (container) execFileSync('docker', ['exec', container, 'psql', '-U', 'breakground', ...psql.slice(1)]);
+  else execFileSync(psql[0], psql.slice(1));
 }
 const airportScene = '[data-scene="airport"][data-rendered]';
 
