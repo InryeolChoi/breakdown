@@ -21,16 +21,18 @@ export function diceFace(slug: string): number | null {
 /**
  * The local destination to render for a place the server returned, or undefined when this build
  * cannot open it. A place must have a scene here (slug and sceneKey both match the local catalog)
- * and, for a normal trip, still be in the server's accessible catalog. The cancelled-flight room is
- * not checked against the catalog, because the server may leave it out of `GET /destinations`.
+ * and, for a normal trip, still be open to this user in the server catalog (listed, and not marked
+ * `accessible: false`). The cancelled-flight room is not checked against the catalog: the server
+ * keeps it open to everyone and the catalog is not needed to reopen it.
  */
 export function playableDestination(
   place: {slug: string; sceneKey?: string} | undefined,
-  accessible?: readonly {slug: string}[],
+  catalog?: readonly {slug: string; accessible?: boolean}[],
 ): Destination | undefined {
   const local = place && destinations.find(item => item.slug === place.slug);
   if (!local || (place.sceneKey !== undefined && place.sceneKey !== local.sceneKey)) return undefined;
-  if (local.slug !== 'stay-home' && accessible && !accessible.some(item => item.slug === local.slug)) return undefined;
+  if (local.slug !== 'stay-home' && catalog &&
+    !catalog.some(item => item.slug === local.slug && item.accessible !== false)) return undefined;
   return local;
 }
 

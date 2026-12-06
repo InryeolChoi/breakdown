@@ -31,6 +31,16 @@ test('a place is playable only with a local scene and, for travel, server access
   assert.equal(playableDestination({slug: 'bangkok'}, serverCatalog)?.sceneKey, 'bangkok');
 });
 
+test('a place the server lists as not accessible to this user is not playable', () => {
+  const guestCatalog = [
+    {slug: 'bangkok', accessible: false},
+    {slug: 'quy-nhon', accessible: true},
+    {slug: 'stay-home', accessible: true},
+  ];
+  assert.equal(playableDestination({slug: 'bangkok', sceneKey: 'bangkok'}, guestCatalog), undefined);
+  assert.equal(playableDestination({slug: 'quy-nhon', sceneKey: 'quy-nhon'}, guestCatalog)?.slug, 'quy-nhon');
+});
+
 test('the cancelled-flight room opens even when the server catalog leaves it out', () => {
   assert.equal(playableDestination({slug: 'stay-home', sceneKey: 'stay-home'}, serverCatalog)?.slug, 'stay-home');
   assert.equal(playableDestination({slug: 'stay-home', sceneKey: 'stay-home'}, [])?.slug, 'stay-home');
