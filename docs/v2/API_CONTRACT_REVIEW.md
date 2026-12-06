@@ -52,6 +52,8 @@
 
 일본과 알프스의 표시명이 프런트의 ‘일본 산속의 눈 내리는 온천’, ‘알프스 산맥을 달리는 열차’와 백엔드 시드의 ‘일본 산속 온천’, ‘알프스 열차’로 다르다. 연동 전에 표시명과 항공권 코드 출처를 맞춘다. 현재 앱은 정상 결과를 해변으로 여는 두 목적지 분기다. 후속 연동 시 안정된 `sceneKey`로 로컬 로더를 찾고 에셋 버전을 별도로 관리한다. 로더가 없는 곳은 출시·추첨 전에 비활성 상태로 맞춘다.
 
+2026-12-06 기준 표의 4·6면은 프런트에서 `greek-island`·`morocco-desert`로 바뀌었다. 위 표는 12-03 비교 당시 값이다. 현재 시드와의 차이와 백엔드 확인 항목은 [백엔드 통합 인수인계](PHASE_1_HANDOFF.md#백엔드-통합-인수인계-2026-12-06)에 있다. 프런트는 서버가 준 여행지 중 이 빌드에 장면이 있는 곳만 연다(`playableDestination`).
+
 2026-12-05 프런트 카탈로그에서 `alps-train`을 `greek-island`(코드 `JTR`)로 바꾸고 `china-teahouse`를 뺐다. 같은 날 `morocco-desert`(코드 `ERH`)를 더했다. 백엔드 시드는 아직 `alps-train`·`china-teahouse`다. 연동 전에 시드의 slug, 표시명과 면 번호(4, 6)를 맞춰야 한다. 백엔드는 이 작업에서 건드리지 않았다. [카탈로그](../../frontend/components/travel/catalog.ts) · [장면 로더](../../frontend/components/travel/WorldView.tsx)
 
 Phase 1의 공항·해변·방은 지연 로딩되는 절차적 3D 장면 및 합성 환경음이다. 내 방의 메일비행기는 기존 공개 GLB를 사용한다. 인프라 초안은 공개 장면의 버전별 정적 파일과 회원 파일을 분리한다. 회원 파일은 공개 Next 산출물·이미지에서 제외하고 `/assets/member/{slug}/{version}/…`의 GET·HEAD·Range 요청마다 Caddy와 Spring에서 인가하는 제안이다. 외부 텍스처 및 음원도 같은 접근 규칙을 쓰며, 인가 실패·파일 누락에서 공항으로 복귀할 UI를 합의한다. [백엔드 근거: `DATABASE_DESIGN.md`, `INFRA_PLAN.md`]
