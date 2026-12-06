@@ -57,3 +57,12 @@ breakdoze:
       team-id: ${BREAKDOZE_OAUTH_APPLE_TEAM_ID:}
       key-id: ${BREAKDOZE_OAUTH_APPLE_KEY_ID:}
       private-key: ${BREAKDOZE_OAUTH_APPLE_PRIVATE_KEY:}
+  travel:
+    # 결항 확률 1/7 (잠정)
+    cancellation-one-in: 7
+    session-max-duration: 12h
+    session-retention: 90d
+    cleanup-interval-ms: 600000
+    roll-limit:
+      capacity: 20
+      window: 1m

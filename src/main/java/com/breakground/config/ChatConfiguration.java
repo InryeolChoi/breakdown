@@ -3,6 +3,7 @@ package com.breakground.config;
 import com.breakground.chat.ChatProperties;
 import com.breakground.common.ratelimit.RateLimitProperties;
 import com.breakground.report.ReportProperties;
+import com.breakground.travel.TravelProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,7 +13,8 @@ import java.time.ZoneId;
 
 @Configuration
 @EnableScheduling
-@EnableConfigurationProperties({ChatProperties.class, ReportProperties.class, RateLimitProperties.class})
+@EnableConfigurationProperties({ChatProperties.class, ReportProperties.class, RateLimitProperties.class,
+        TravelProperties.class})
 public class ChatConfiguration {
     @Bean
     public Clock applicationClock() {

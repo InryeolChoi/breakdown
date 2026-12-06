@@ -5,9 +5,11 @@ import com.breakground.member.MemberRepository;
 import com.breakground.member.MemberService;
 import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jwt.SignedJWT;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -60,6 +62,12 @@ class OAuthLoginTest {
     @Autowired MemberService members;
     @Autowired MemberRepository memberRepository;
     @Autowired Clock clock;
+    @Autowired JdbcTemplate jdbc;
+
+    @AfterEach
+    void removeTestMembers() {
+        jdbc.update("delete from member where provider_subject like 'test-%'");
+    }
 
     @Test
     void meListsConfiguredProviders() throws Exception {
@@ -117,7 +125,7 @@ class OAuthLoginTest {
 
     @Test
     void successfulProviderLoginProvisionsOneMemberAndStoresOnlyOurAuthentication() throws Exception {
-        String subject = "001234.google-sub-" + System.nanoTime();
+        String subject = "test-001234.sub-" + System.nanoTime();
         OAuthLoginHandlers handlers = new OAuthLoginHandlers(members, new HttpSessionSecurityContextRepository(),
                 clock, "http://127.0.0.1:13000");
 

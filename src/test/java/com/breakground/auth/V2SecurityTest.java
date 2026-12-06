@@ -3,6 +3,7 @@ package com.breakground.auth;
 import com.breakground.member.MemberRepository;
 import com.breakground.support.MutableClock;
 import com.breakground.support.TestBrowser;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,6 +13,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -34,11 +36,17 @@ class V2SecurityTest {
     @Autowired MockMvc mvc;
     @Autowired MutableClock clock;
     @Autowired MemberRepository members;
+    @Autowired JdbcTemplate jdbc;
     private final LocalDateTime now = LocalDateTime.of(2026, 12, 6, 12, 0);
 
     @BeforeEach
     void resetClock() {
         clock.set(now);
+    }
+
+    @AfterEach
+    void removeTestMembers() {
+        jdbc.update("delete from member where provider = 'DEV' and provider_subject like 'test-%'");
     }
 
     @Test
@@ -84,7 +92,7 @@ class V2SecurityTest {
     void devLoginCreatesASessionThatMeRecognisesAndLogoutEnds() throws Exception {
         TestBrowser browser = new TestBrowser(mvc).boot();
         String guestBefore = browser.cookie(GuestIdentity.COOKIE);
-        MvcResult login = browser.perform(devLogin("bob-" + System.nanoTime()));
+        MvcResult login = browser.perform(devLogin("test-bob-" + System.nanoTime()));
         assertEquals(200, login.getResponse().getStatus());
         assertEquals(true, read(login, "$.newMember"));
         String nickname = read(login, "$.member.nickname");
@@ -102,7 +110,7 @@ class V2SecurityTest {
 
     @Test
     void sameProviderAccountLogsIntoTheSameMember() throws Exception {
-        String subject = "carol-" + System.nanoTime();
+        String subject = "test-carol-" + System.nanoTime();
         TestBrowser first = new TestBrowser(mvc).boot();
         String id = read(first.perform(devLogin(subject)), "$.member.id");
         TestBrowser second = new TestBrowser(mvc).boot();
@@ -115,7 +123,7 @@ class V2SecurityTest {
     void nicknameRulesAreEnforcedOnTheServer() throws Exception {
         TestBrowser browser = new TestBrowser(mvc).boot();
         assertEquals(401, browser.perform(nickname("새이름")).getResponse().getStatus());
-        browser.perform(devLogin("dave-" + System.nanoTime()));
+        browser.perform(devLogin("test-dave-" + System.nanoTime()));
         assertEquals("INVALID_NICKNAME", read(browser.perform(nickname("   ")), "$.code"));
         assertEquals("INVALID_NICKNAME", read(browser.perform(nickname("가".repeat(21))), "$.code"));
         assertEquals("INVALID_NICKNAME", read(browser.perform(nickname("줄\n바꿈")), "$.code"));
@@ -129,16 +137,16 @@ class V2SecurityTest {
     @Test
     void withdrawalNeedsARecentLoginAndRemovesTheMember() throws Exception {
         TestBrowser browser = new TestBrowser(mvc).boot();
-        String id = read(browser.perform(devLogin("erin-" + System.nanoTime())), "$.member.id");
+        String id = read(browser.perform(devLogin("test-erin-" + System.nanoTime())), "$.member.id");
         clock.set(now.plusMinutes(11));
         MvcResult stale = browser.perform(delete("/auth/me"));
         assertEquals(401, stale.getResponse().getStatus());
         assertEquals("REAUTHENTICATION_REQUIRED", read(stale, "$.code"));
         assertTrue(members.existsById(Long.valueOf(id)));
 
-        browser.perform(devLogin("erin-again-" + System.nanoTime()));
+        browser.perform(devLogin("test-erin-again-" + System.nanoTime()));
         TestBrowser fresh = new TestBrowser(mvc).boot();
-        String freshId = read(fresh.perform(devLogin("frank-" + System.nanoTime())), "$.member.id");
+        String freshId = read(fresh.perform(devLogin("test-frank-" + System.nanoTime())), "$.member.id");
         assertEquals(204, fresh.perform(delete("/auth/me")).getResponse().getStatus());
         assertFalse(members.existsById(Long.valueOf(freshId)));
         assertEquals(false, read(fresh.perform(get("/auth/me")), "$.authenticated"));
@@ -147,7 +155,7 @@ class V2SecurityTest {
     @Test
     void aDeletedMembersOtherDeviceSessionFallsBackToGuest() throws Exception {
         TestBrowser browser = new TestBrowser(mvc).boot();
-        String id = read(browser.perform(devLogin("gina-" + System.nanoTime())), "$.member.id");
+        String id = read(browser.perform(devLogin("test-gina-" + System.nanoTime())), "$.member.id");
         members.deleteById(Long.valueOf(id));
         assertEquals(false, read(browser.perform(get("/auth/me")), "$.authenticated"));
         assertEquals("AUTHENTICATION_REQUIRED", read(browser.perform(nickname("유령")), "$.code"));

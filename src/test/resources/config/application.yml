@@ -17,3 +17,9 @@ breakdoze:
   auth:
     public-url: http://127.0.0.1:13000
     dev-login-enabled: true
+  travel:
+    # 테스트 중 스케줄러가 고정 시계로 세션을 정리하지 않게 한다.
+    cleanup-interval-ms: 3600000
+    roll-limit:
+      capacity: 100000
+      window: 1m
