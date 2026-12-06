@@ -66,6 +66,10 @@ breakdoze:
     roll-limit:
       capacity: 20
       window: 1m
+    # 회사 공유 IP를 고려해 넉넉하게 둔다.
+    guest-roll-ip-limit:
+      capacity: 120
+      window: 1m
   bubble:
     # 노출 24시간과 자동 숨김 기준은 잠정값이다.
     visible-duration: 24h

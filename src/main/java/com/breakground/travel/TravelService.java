@@ -48,8 +48,11 @@ public class TravelService {
      * 서버가 결과를 정한다. 같은 주체·같은 키의 재전송(동시 요청 포함)은 새 행 없이 처음 결과를 돌려준다.
      * 새 결과를 만들면 같은 주체의 다른 진행 세션은 REPLACED로 끝난다.
      */
-    public RollResult roll(Viewer viewer, UUID idempotencyKey) {
+    public RollResult roll(Viewer viewer, UUID idempotencyKey, String clientIp) {
         TravelOwner owner = viewer.actingOwner();
+        if (!viewer.isMember()) {
+            rateLimit.acquire("v2-roll-ip", clientIp, properties.guestRollIpLimit());
+        }
         rateLimit.acquire("v2-roll", ownerKey(owner), properties.rollLimit());
         Optional<TravelSession> replay = findByKey(owner, idempotencyKey);
         if (replay.isPresent()) {

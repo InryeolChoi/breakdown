@@ -1,67 +1,72 @@
 # Breakdoze V2 백엔드 인수인계
 
-## 확정된 범위
+2026-12-06 기준. `v2/backend`에 V2 백엔드(카탈로그, 소셜 로그인, 서버 추첨과 여행 세션, 비눗방울과 신고)를 구현했다. 프런트와 공유하는 단일 계약은 [API 계약](API_CONTRACT.md)이고, 스키마는 [DB 설계](DATABASE_DESIGN.md)다. 이전 설계 초안의 판단 근거는 [백엔드 현황](BACKEND_ANALYSIS.md)과 Git 이력(`d36301a`)에 있다.
 
-| 항목 | 내용 |
+## 확정한 제품 결정
+
+| 항목 | 결정 |
 | --- | --- |
-| 제품 | 히든라운지(Breakdoze), `https://breakdoze.com`, 메인 카피 ‘자, 떠납시다!’. 공항에서 주사위를 던지고 여행지로 이동한 뒤 돌아온다. |
-| 경계 | 프런트가 3D 장면, 이동, 연출과 미니게임을 담당한다. 백엔드는 회원 여부, 실제 주사위 결과, 여행 세션, 장소별 비눗방울과 신고를 처리한다. 공항은 랜덤 추첨에서 제외한다. |
-| 접근 | 비회원은 공항, 기본 여행지 한 곳, 꽝 공간에 접근한다. 비회원과 회원은 접근 가능한 곳의 비눗방울을 읽고 신고할 수 있다. 회원은 정상 여행지 여섯 곳과 꽝 공간을 이용하고, 비눗방울을 작성하고, 자신의 여행 기록을 관리할 수 있다. |
-| 여행과 메시지 | 서버가 최종 결과를 결정하고 직접 접근에도 같은 장소 권한을 적용한다. 정상 여행지 여섯 곳에 주사위 면 1–6을 배정하고 꽝 공간에는 면을 배정하지 않는다. 비눗방울은 장소별로 구분하고, 빈 본문을 거부하며 최대 100자를 허용한다. 회원 전용 에셋 요청에는 서버 인가를 적용한다. |
-| 기술과 운영 | Java·Spring·React·PostgreSQL·Lightsail·Compose·Caddy·Actions·GHCR·SSH를 유지한다. V1 운영 자산을 보존한다. V2는 수동 배포 절차를 사용한다. |
-| 착수 조건 | 프런트 Phase 1 사용자 경험 확인과 API 계약 합의까지 현재 작업은 문서에 한정한다. |
+| 카탈로그 | 프런트 `catalog.ts`의 여섯 정상 여행지(면 1–6) + 결항 `stay-home`. `greek-island` 4, `morocco-desert` 6. `alps-train`·`china-teahouse`는 없다. |
+| 접근 | 비회원: 꾸이년 + 내 방. 회원: 여섯 곳 + 내 방. 서버 `destination.access_level`이 유일한 기준이며 모든 API가 요청마다 다시 판단한다. |
+| 회원 | OAuth 2.0 소셜 로그인(Google, Apple). OpenID Connect `openid` 범위만 요청해 제공자 계정 식별자만 저장한다. 닉네임은 서비스에서 따로 정한다(첫 로그인 시 임의 닉네임). 탈퇴 포함. |
+| 추첨 | 서버가 결항 1/7(잠정) 후 접근 가능한 정상 여행지에서 균등 추첨. `Idempotency-Key`로 같은 주체의 재시도는 한 행. 새 추첨은 이전 진행 여행을 대체 종료. |
+| 세션 | 조회는 404(없음·타인)·401(회원 세션·비로그인)·410(종료·여행지 비활성)·403(권한 없음)으로 구분. 종료는 반복 호출에 안전하고 권한이 사라져도 가능. 미종료 여행은 12시간 뒤 만료. |
+| 비눗방울 | 회원 작성, 접근 가능한 사람 열람·신고. 1–100자(코드 포인트), 24시간 노출(잠정), `stay-home` 포함. 서로 다른 신고자 3명이면 숨김. 증거 30일 보존. |
 
-참고 서비스의 공개 페이지는 브라우저에서 공간을 둘러보고 잠시 쉬는 경험을 소개한다. Breakdoze의 장면 구성과 상호작용은 프런트 세션에서 검증한다. [산사](https://sansatemple.com/)
+## 구현 구조
 
-## 임시값과 구현 초안
-
-| 항목 | 현재 초안 |
+| 패키지 | 역할 |
 | --- | --- |
-| 임시 기본값 | 비회원 기본 여행지는 `quy-nhon`이다. 장기적으로 바꿀 수 있게 설정한다. 꽝 확률 1/7과 비눗방울 초기 노출 24시간은 검토용 값이다. |
-| 저장과 소유권 | 기존 PostgreSQL에 V2 테이블을 추가한다. 회원은 Spring Security 세션, 게스트는 별도 난수 쿠키로 식별한다. 여행은 roll 성공 시 저장하고 같은 소유자와 요청 키의 재시도에는 기존 결과를 반환한다. |
-| 비눗방울과 에셋 | REST로 시작하며 글자 수는 Unicode 코드 포인트로 센다. 신고는 서버 원본을 복사한다. 공개 에셋은 버전이 붙은 정적 파일로 제공하고, 회원 에셋에는 Caddy와 Spring의 요청별 인가를 적용한다. |
+| `destination` | 카탈로그 엔티티·조회(`GET /destinations`, `/destinations/{slug}`), 접근 판단 `Destination.isAccessibleTo` |
+| `member` | 회원 엔티티, 소셜 계정 연결(`MemberService.login`), 닉네임, 탈퇴 |
+| `auth` | Spring Security OAuth2 로그인 연결, 게스트 쿠키(`GuestIdentity`), 요청 주체(`Viewer`·`ViewerResolver`), Apple client secret과 form_post 처리, `/auth/*` |
+| `travel` | 서버 추첨(`TravelService.draw`, 난수 경계 `TravelRandom`), 멱등 roll, 복구·종료, 만료 스케줄(`TravelCleanup`) |
+| `bubble` | 작성·조회·신고·자동 숨김, 만료 스케줄(`BubbleCleanup`) |
+| `common.api` | 오류 코드(`ErrorCode`)와 `{code,message}` 변환, 입력 문자열 규칙(`TextRules`), V2 요청 한도(`V2RateLimit`) |
+| `config.SecurityConfiguration` | V2 경로 체인(CSRF·세션·OAuth)과 V1 통과 체인 분리 |
 
-[DB 설계](DATABASE_DESIGN.md) · [API 제안](BACKEND_API_PROPOSAL.md) · [인프라 계획](INFRA_PLAN.md)
+V1(익명 채팅·신고·WebSocket·방)은 코드·테이블·동작을 바꾸지 않았다. V1 컨트롤러 슬라이스 테스트 하나는 보안 필터를 빼고 실행하도록 바꿨고, 실제 체인이 V1 경로를 CSRF 없이 통과시키는지는 `V2SecurityTest`가 전체 컨텍스트로 확인한다.
 
-## 프런트와 합의할 항목
+## 로컬 실행
 
-| 항목 | 합의할 내용 |
+```bash
+make up                                   # PostgreSQL 17 (127.0.0.1:5432)
+BREAKDOZE_DEV_LOGIN_ENABLED=true ./gradlew bootRun
+# 프런트(v2/frontend): PORT=13000 BACKEND_URL=http://127.0.0.1:8080 node server.mjs
+#   13000은 breakdoze.auth.public-url 기본값과 같다. 다른 포트면 BREAKDOZE_PUBLIC_URL도 맞춘다.
+```
+
+- 소셜 자격 증명이 없으면 `loginProviders`가 빈 배열이다. 회원 흐름은 `POST /api/auth/dev-login {"subject":"alice"}`로 개발한다(CSRF 헤더 필요).
+- Google 로컬 테스트: Google Cloud 콘솔에서 웹 클라이언트를 만들고 `http://127.0.0.1:13000/api/login/oauth2/code/google`을 등록한 뒤 `BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID`/`_SECRET`을 넣는다. Apple은 HTTPS 도메인이 필요해 로컬에서 시험할 수 없다.
+- 테스트: `./gradlew test`(로컬 PostgreSQL 필요). 테스트는 자기가 만든 V2 행만 지운다.
+
+## 운영 적용 전 할 일 (이번 작업 범위 밖, 승인 필요)
+
+1. Google OAuth 클라이언트와 Apple Services ID·Sign in with Apple 키를 만들고 리다이렉트 URI `https://breakdoze.com/api/login/oauth2/code/{google|apple}`을 등록한다.
+2. 운영 `.env`·Compose에 `BREAKDOZE_PUBLIC_URL=https://breakdoze.com`과 제공자 비밀값을 넣는다(`compose.production.yml`의 backend `environment`에 전달 항목 추가 필요). 기존 `SERVER_FORWARD_HEADERS_STRATEGY=framework`를 유지한다.
+3. Caddy `/api` 허용 목록에 V2 경로를 추가하고 `PATCH`·`DELETE`를 허용한다. `auth/dev-login`은 넣지 않는다. 목록은 [API 계약 9절](API_CONTRACT.md#9-배포-연동-운영-적용-전-필요-이번-작업-범위-밖).
+4. [DB 적용 순서](DATABASE_DESIGN.md#검증)와 [수동 전환 계획](INFRA_PLAN.md#첫-수동-전환과-롤백)에 따라 백업·복원 리허설 후 `V12`–`V15`를 적용한다.
+5. 실제 Google·Apple 계정으로 HTTPS 스테이징에서 로그인 왕복을 확인한다(아래 미검증 항목).
+
+## 미검증·남은 위험
+
+| 항목 | 상태 |
 | --- | --- |
-| 주사위와 항공권 | 기본 여행지와 꽝 확률, 첫 공개 씬, `sceneKey` 매핑, 꽝의 `diceFace: null`, 비회원 정상 결과의 주사위 면 2, 잠긴 장소 카드의 공개 정보. |
-| 여행 세션 | `Idempotency-Key`의 수명과 재시도, 중복 클릭과 여러 탭, 새로고침·탭 종료·로그인 전후 복귀, 종료 시각 표시, 여행 기록의 사용자 노출 범위. |
-| 회원 인증 | 세션 만료와 재로그인, `/api/auth/me` 초기화와 CSRF 헤더, 이메일 확인·재설정·탈퇴 화면, 오류 코드와 복귀 동작. |
-| 비눗방울 | 꽝 공간 지원 여부, 100자 계산 방식, 닉네임과 본인 삭제 UI, 신고 사유, 노출 기간, 목록 갱신과 오류 표시. |
-| 에셋 | 공개·회원 전용 파일 및 의존 리소스 목록, 씬별 로딩 순서, 인증 실패 시 화면, 대상 기기에서 수집할 다운로드 용량과 시간. |
+| 실제 Google·Apple 로그인 왕복 | 자격 증명이 없어 미검증. 인가 요청(파라미터, PKCE, form_post), Apple client secret 서명, 콜백 이후 회원 연결은 테스트했다. 토큰 교환과 ID 토큰 서명 검증은 Spring Security 표준 경로를 쓴다. Apple form_post를 303 GET으로 넘길 때 SameSite=Lax 세션 쿠키가 실리는지는 실제 브라우저로 확인해야 한다. |
+| 로그인 세션 수명 | 단일 인스턴스 메모리 세션. 배포·재시작 시 회원은 다시 로그인한다(여행 세션 복구는 `401` 후 재로그인으로 이어진다). |
+| 요청 한도 | 단일 JVM 토큰 버킷, 재시작 시 초기화. 비회원 추첨·신고에는 IP 한도도 있다. |
+| 신고 남용 | 쿠키를 지운 게스트 3명분 신고로 비눗방울을 숨길 수 있다. IP 한도로 완화하며, 숨김 해제는 운영자 SQL(`update bubble set status='VISIBLE'`)이다. |
+| 비눗방울 목록 페이지 | 커서 없이 `limit`(최대 50)만 지원한다. |
+| 운영 DB·Caddy·Compose | 변경하지 않았다. 운영 Flyway 이력과 역할은 확인하지 않았다. |
+| 회원 에셋 보호 경로 | 설계(INFRA_PLAN)만 있고 구현하지 않았다. 현재 프런트 장면은 코드로 그린 공개 에셋이다. |
 
-이메일 발송 경로와 비밀번호 해시 비용, 세션·게스트 식별 정보 수명, 신고 증거·회원 탈퇴 데이터의 보존 기한, 운영 숨김·차단 기준, V1 복귀 기간과 배포 중 대기 시간은 백엔드·운영 정책으로 별도 확정한다.
+## 프런트 담당자에게
 
-## 실제 환경 미검증
+[API 계약 8절](API_CONTRACT.md#8-mock-api와-실제-api의-차이-프런트-수정-사항)의 표가 수정 목록이다. 우선순위:
 
-- DB 스키마는 저장소의 Flyway SQL과 엔티티 기준이다. 로컬 실행 DB 카탈로그 및 운영 Flyway 버전, 역할과 권한, 실제 데이터와 추가 제약은 확인되지 않았다. 문서 검토는 로컬 Docker 접근에 의존하지 않는다. [백엔드 현황](BACKEND_ANALYSIS.md)
-- 운영 TLS, 현재 V1 배포 SHA·이미지, 자동 배포 변수의 현재값, Lightsail 사양과 사용량, 백업 주기와 복원 성공 여부는 미검증이다. V2 에셋 크기와 전송량, 다운타임과 V1 복귀 시간도 실측 전이다. [인프라 계획](INFRA_PLAN.md)
-
-## 프런트 Phase 1 공유 내용
-
-1. 개발 환경의 계약 예시에 공개 정상 여행, 회원 정상 여행, 꽝, 로그인 필요, 여행지 잠김, 네트워크 오류를 포함한다. 화면은 장소가 확정되기 전에 주사위 애니메이션을 시작할 수 있다. 최종 면·항공권은 응답의 `outcome`, `diceFace`, `destination`에서 채운다.
-2. `/api/auth/me`로 인증·게스트 초기화를 끝내고 상태 변경에 CSRF 헤더를 붙인다. 응답을 잃은 roll은 같은 키로 재시도하며, 명시적인 새 여행은 새 키를 발급한다. 서버 중지, 권한 만료, 세션 없음과 에셋 인가 실패에서 공항으로 복귀하는 흐름을 확인한다.
-3. 여행지에서 조회한 메시지로 목록을 그린다. 저장 성공 시 비눗방울 애니메이션을 시작한다. 비회원은 열람과 신고 화면을 사용하고 작성 진입에서 로그인 안내를 본다. 서버는 직접 URL과 에셋 요청에도 같은 접근 규칙을 적용한다.
-4. 계약 변경은 프런트·백엔드가 응답 예시와 오류 코드, 전환 시나리오를 함께 검토한 뒤 두 Worktree에 반영한다. [API 요청·응답 초안](BACKEND_API_PROPOSAL.md)
-
-## 작업 재개 절차
-
-1. 사용자에게서 재개 요청이 오면 [프로젝트 세션 시작 절차](../../.agents/skills/breakground-session-start/SKILL.md)를 확인한다. 백엔드 Worktree에서 `git status --short --branch`, `git log -1 --oneline`으로 `v2/backend`와 현재 기준을 확인하고 이 인수인계 문서를 읽는다.
-2. 프런트 세션에서 Phase 1을 체험할 경로와 확인 대상 커밋을 받아 공항, 주사위, 항공권, 정상 여행·꽝, 공항 복귀를 확인한다. 검증된 화면과 남은 UX 문제를 기록한다.
-3. 프런트와 이 문서의 합의 항목을 검토하고, 요청·응답 예시, 상태 코드, `sceneKey` 및 공개·회원 에셋 매핑을 [API 제안](BACKEND_API_PROPOSAL.md)에 반영한다. 프런트 체험 확인과 API 계약 합의 결과를 기록한 뒤 구현에 들어간다.
-4. 첫 구현 단위는 장소 카탈로그로 제한한다. 합의된 범위에서 격리 DB를 준비하고 빈 DB와 V1 복원본의 검증 계획을 확인한다. 운영 전환 검증은 이후 수동 릴리스 단계에서 진행한다. [DB 적용 순서](DATABASE_DESIGN.md#적용-순서)
-
-## 합의 후 구현 순서
-
-| 순서 | 작은 기능 단위 | 핵심 검증 |
-| --- | --- | --- |
-| 1 | PostgreSQL 추가 설계와 장소 카탈로그. Flyway 변경을 준비하고 공개 기본·꽝 시드와 조회 경로를 연결한다. | 빈 DB, V1 복원본 업그레이드, 제약·역할 검증, V1 앱 복귀, 활성·비활성·권한별 목록·상세. |
-| 2 | 회원·게스트 식별과 접근 정책. 가입 공개 전에 합의한 계정 수명 정책을 구현한다. | 쿠키 보안, 로그인 세션 교체, CSRF, 로그아웃·재설정·탈퇴의 무효화, V1 경로 회귀. |
-| 3 | 주사위 결과와 세션 생성·조회·종료. 비회원 한 곳과 회원 여섯 곳을 같은 정책으로 판단한다. | 서버 RNG 경계, 비활성·잘못된 설정, 동시 재시도 한 행, 다른 소유자 차단, 종료 시각 유지, 종료 이벤트 누락. |
-| 4 | 장소별 비눗방울 조회·작성 후 신고·숨김·만료를 연결한다. | 글자 수·공백·도배, 권한과 페이지 경계, 만료·숨김 즉시 제외, 신고 중복 경쟁과 증거 독립 보존. |
-| 5 | Caddy와 보호 에셋, readiness, 수동 전환·복구 리허설. | 브라우저에서 공개·회원 에셋과 Range 확인, V1 복귀 시 동일 PostgreSQL 볼륨, 실측 다운타임과 운영 승인. |
-
-사용자가 확인할 첫 정책 분기는 비회원이 정상 결과를 받았을 때 서버가 어떻게 `quy-nhon`과 주사위 면 2를 함께 결정하는지다. 구현에 들어가면 이 분기의 입력, API 응답, 저장되는 세션 한 행을 연결해 검증할 수 있다.
+1. HTTP 클라이언트: 앱 시작 시 `GET /api/auth/me`, 상태 변경 요청에 `X-XSRF-TOKEN`(쿠키 `XSRF-TOKEN` 값), 오류는 `code`로 분기.
+2. roll에 `Idempotency-Key`(UUID) 추가, 응답 유실 시 같은 키로 재시도.
+3. 세션 복구 분기: 5xx·네트워크 오류에서 탭 키를 지우지 않는다(계약 1절).
+4. 전광판은 서버 `accessible` 사용, `{items}` 래퍼, `stay-home` 항목 포함.
+5. 소셜 로그인 버튼(`loginProviders`), 복귀 쿼리 `login`·`newMember` 처리, 닉네임 설정(`PATCH /api/auth/me`), 로그아웃 후 `/auth/me` 재호출, 탈퇴 UI.
+6. 비눗방울 `content`·`{items}`·최신순, 카운터를 코드 포인트로.

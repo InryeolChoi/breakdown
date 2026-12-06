@@ -17,7 +17,7 @@
 ## 1. 공통 규칙
 
 - 기본 URL은 같은 출처의 `/api`다. Caddy와 프런트 개발 프록시(`frontend/server.mjs`)가 `/api` 접두사를 제거하고 Spring에 전달한다. 아래 경로는 **브라우저 기준**(`/api` 포함)으로 적는다.
-- 요청·응답 본문은 JSON(`application/json`)이다. 시각은 UTC ISO 8601 문자열(`2026-12-06T03:00:00Z`), ID는 불투명 문자열(세션·비눗방울은 UUID)이다.
+- 요청·응답 본문은 JSON(`application/json`)이다. 시각은 UTC ISO 8601 문자열이며 소수점 이하 초(최대 6자리)가 붙을 수 있다(`2026-12-06T03:00:00Z`, `2026-12-06T14:20:47.033172Z`). `Date.parse`·`new Date()`로 읽는다. ID는 불투명 문자열(세션·비눗방울은 UUID)이다.
 - 사용자 상태가 들어간 모든 V2 응답에는 `Cache-Control: no-store`가 붙는다.
 - 글자 수는 **Unicode 코드 포인트** 기준이다(이모지 하나 = 1자, 결합 문자는 각각 1자). JS에서는 `[...text].length`로 센다.
 
@@ -69,7 +69,8 @@
 | `XSRF-TOKEN` | CSRF 토큰(이중 제출) | **JS에서 읽을 수 있음**, SameSite=Lax, Path=/ |
 
 - **앱 시작 시 `GET /api/auth/me`를 먼저 호출한다.** 이 응답이 `breakdoze_guest`와 `XSRF-TOKEN` 쿠키를 발급·갱신한다. 이 호출이 끝난 뒤 추첨·신고 등 상태 변경 요청을 보낸다.
-- `POST`·`PATCH`·`DELETE` V2 요청에는 `XSRF-TOKEN` 쿠키 값을 그대로 **`X-XSRF-TOKEN` 헤더**에 넣는다. 없거나 틀리면 `403 CSRF_INVALID`. 로그인·로그아웃 뒤에는 토큰 쿠키가 바뀌므로 매 요청 직전에 쿠키에서 읽는다.
+- `POST`·`PATCH`·`DELETE` V2 요청에는 `XSRF-TOKEN` 쿠키 값을 그대로 **`X-XSRF-TOKEN` 헤더**에 넣는다. 없거나 틀리면 `403 CSRF_INVALID`. 토큰은 바뀔 수 있으므로 매 요청 직전에 쿠키에서 읽는다.
+- **로그아웃과 탈퇴 응답은 `XSRF-TOKEN` 쿠키를 지운다.** 그 뒤에는 `GET /api/auth/me`를 다시 호출해 새 토큰을 받는다. 소셜 로그인은 페이지 전체가 다시 열리므로 앱 시작 시의 `/auth/me` 호출로 충분하다.
 - 로그인 상태가 바뀌어도 `breakdoze_guest`는 유지된다. 로그인 전 게스트로 시작한 여행은 로그인 후에도 같은 브라우저에서 조회·종료할 수 있다(회원 이력으로 이관하지 않는다).
 - 신규 추첨과 신고의 주체는 **로그인 회원이 우선**이고, 비로그인이면 게스트다.
 - 서버 재시작·배포 시 회원 로그인 세션이 사라질 수 있다(단일 인스턴스 메모리 세션). 프런트는 `401`에서 재로그인 경로를 제공한다.
@@ -89,7 +90,7 @@ location.href = '/api/oauth2/authorization/google'   // 또는 /apple
 3. 성공하면 `/?login=success`로, 처음 가입한 회원이면 `/?login=success&newMember=true`로 리다이렉트한다. 실패·취소는 `/?login=failed`.
 4. 새 회원에게는 임의 닉네임이 붙는다. 프런트는 `newMember=true`이면 닉네임 설정 창을 띄우고 `PATCH /api/auth/me`로 저장한다.
 
-진행 중인 여행의 탭 세션 키(`sessionStorage`)는 같은 탭의 리다이렉트를 거쳐도 남으므로 로그인 후 복구가 가능하다. 사용할 수 있는 제공자 목록은 `/api/auth/me`의 `loginProviders`로 받는다(서버에 자격 증명이 설정된 제공자만 나온다).
+서버에 설정되지 않은 제공자(`/api/oauth2/authorization/facebook` 등)는 리다이렉트하지 않고 오류로 끝나므로, 버튼은 `loginProviders`에 있는 제공자만 보여 준다. 진행 중인 여행의 탭 세션 키(`sessionStorage`)는 같은 탭의 리다이렉트를 거쳐도 남으므로 로그인 후 복구가 가능하다. 사용할 수 있는 제공자 목록은 `/api/auth/me`의 `loginProviders`로 받는다(서버에 자격 증명이 설정된 제공자만 나온다).
 
 ### `GET /api/auth/me`
 
@@ -115,7 +116,7 @@ location.href = '/api/oauth2/authorization/google'   // 또는 /apple
 
 ### `POST /api/auth/logout`
 
-CSRF 필요. 로그인 세션을 무효화하고 `204`. 게스트 쿠키는 유지된다. 비로그인 상태에서 호출해도 `204`.
+CSRF 필요. 로그인 세션을 무효화하고 `204`. `BREAKDOZE_SESSION`과 `XSRF-TOKEN` 쿠키를 지우며 게스트 쿠키는 유지된다. 비로그인 상태에서 호출해도 `204`. 이후 `GET /api/auth/me`를 다시 호출한다.
 
 ### `DELETE /api/auth/me` — 회원 탈퇴
 
@@ -273,8 +274,10 @@ roll ──▶ ACTIVE ──(POST end)──────────────
 | 대상 | 기준 | 기본 한도 |
 | --- | --- | --- |
 | 추첨 | 주체(회원 ID 또는 게스트 해시) | 1분 20회 |
+| 비회원 추첨 | IP(쿠키 없이 반복하는 요청 차단) | 1분 120회 |
 | 비눗방울 작성 | 회원 | 1분 5개 |
 | 신고 | 주체 | 10분 10건 |
+| 비회원 신고 | IP | 10분 30건 |
 
 게스트 쿠키 발급은 DB에 행을 만들지 않으므로 한도를 두지 않는다.
 
@@ -304,6 +307,46 @@ roll ──▶ ACTIVE ──(POST end)──────────────
 ## 9. 배포 연동 (운영 적용 전 필요, 이번 작업 범위 밖)
 
 - Caddy `/api/*` 허용 목록에 V2 경로를 추가해야 한다: `auth/me`, `auth/logout`, `destinations…`, `travel/…`, `bubbles/{id}/reports`, `oauth2/authorization/(google|apple)`, `login/oauth2/code/(google|apple)`. `auth/dev-login`은 **추가하지 않는다.** `PATCH`, `DELETE` 메서드와 `X-XSRF-TOKEN` 헤더가 통과해야 한다.
-- 운영 환경 변수: `BREAKDOZE_PUBLIC_URL=https://breakdoze.com`, Google `BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID`/`_SECRET`, Apple `BREAKDOZE_OAUTH_APPLE_CLIENT_ID`(Services ID)/`_TEAM_ID`/`_KEY_ID`/`_PRIVATE_KEY`(p8 PEM). 비밀값은 저장소에 넣지 않는다.
+- 운영 환경 변수: `BREAKDOZE_PUBLIC_URL=https://breakdoze.com`(HTTPS이면 로그인 세션 쿠키에 항상 `Secure`가 붙고 개발 로그인을 켤 수 없다. 기존 `SERVER_FORWARD_HEADERS_STRATEGY=framework`도 유지해야 CSRF·게스트 쿠키에 `Secure`가 붙는다), Google `BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID`/`_SECRET`, Apple `BREAKDOZE_OAUTH_APPLE_CLIENT_ID`(Services ID)/`_TEAM_ID`/`_KEY_ID`/`_PRIVATE_KEY`(p8 PEM). 비밀값은 저장소에 넣지 않는다.
 - 제공자 콘솔에 등록할 리다이렉트 URI: `https://breakdoze.com/api/login/oauth2/code/google`, `https://breakdoze.com/api/login/oauth2/code/apple`. 로컬 개발(Google만 가능): `http://127.0.0.1:13000/api/login/oauth2/code/google`.
 - DB 앱 역할(`breakground_app`)에 V2 테이블 권한을 주는 것은 Flyway `V15`가 처리한다(역할이 있을 때만).
+
+## 10. 실제 요청 흐름 예시
+
+2026-12-06 로컬 Spring(실제 Tomcat·PostgreSQL 17, 개발 로그인 켬)에서 받은 응답이다. 경로는 Spring 기준이며 브라우저에서는 앞에 `/api`가 붙는다.
+
+```text
+GET /auth/me
+200  Set-Cookie: XSRF-TOKEN=1c49…; Path=/; SameSite=Lax
+     Set-Cookie: breakdoze_guest=XZGx…; Path=/; Max-Age=15552000; HttpOnly; SameSite=Lax
+     Cache-Control: no-cache, no-store, max-age=0, must-revalidate
+{"authenticated":false,"member":null,"loginProviders":["google"]}
+
+POST /travel/roll   (X-XSRF-TOKEN 없음)
+403 {"code":"CSRF_INVALID","message":"요청을 확인할 수 없어요. 새로고침 후 다시 시도해 주세요."}
+
+POST /travel/roll   Idempotency-Key: 11111111-1111-4111-8111-111111111111, X-XSRF-TOKEN: 1c49…
+201 {"sessionId":"86f9050c-…","outcome":"TRAVEL","diceFace":2,
+     "destination":{"slug":"quy-nhon","name":"베트남 꾸이년 해변","code":"UIH","sceneKey":"quy-nhon"},
+     "startedAt":"2026-12-06T14:20:47.033172Z","endedAt":null}
+
+POST /travel/roll   (같은 키로 재시도)
+200 (위와 같은 sessionId와 결과)
+
+POST /auth/dev-login {"subject":"smoke-1","nickname":"스모크"}
+200  Set-Cookie: BREAKDOZE_SESSION=3833…; Max-Age=604800; Path=/; HttpOnly; SameSite=Lax
+{"member":{"id":"1","nickname":"스모크","provider":"DEV"},"newMember":true}
+
+POST /destinations/japan-onsen/bubbles {"content":"한국어 비눗방울 🌊"}
+201 {"id":"c99a893d-…","content":"한국어 비눗방울 🌊","createdAt":"2026-12-06T14:20:47.153156Z",
+     "expiresAt":"2026-12-07T14:20:47.153156Z","mine":true}
+
+GET /oauth2/authorization/google   (브라우저 이동)
+302 Location: https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=…&scope=openid
+     &state=…&redirect_uri=http://127.0.0.1:13000/api/login/oauth2/code/google&nonce=…&code_challenge=…
+
+POST /auth/logout
+204  Set-Cookie: BREAKDOZE_SESSION=; Expires=Thu, 01 Jan 1970 …   Set-Cookie: XSRF-TOKEN=; Expires=Thu, 01 Jan 1970 …
+```
+
+`X-Forwarded-Proto: https`(운영 Caddy)로 요청하면 세 쿠키 모두 `Secure`가 붙는다. 이 동작은 `HttpsSessionCookieTest`가 실제 Tomcat에서 확인한다.

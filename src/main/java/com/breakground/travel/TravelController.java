@@ -41,7 +41,7 @@ public class TravelController {
         if (!viewer.isMember()) {
             viewer = viewer.withGuestHash(guests.ensure(request, response));
         }
-        TravelService.RollResult result = travel.roll(viewer, key);
+        TravelService.RollResult result = travel.roll(viewer, key, request.getRemoteAddr());
         return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
                 .body(TravelSessionView.of(result.session()));
     }

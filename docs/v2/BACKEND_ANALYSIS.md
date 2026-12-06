@@ -1,5 +1,7 @@
 # Breakdoze V2 백엔드 현황
 
+> 2026-12-06: 이 문서는 V2 구현 전(`a903fe5`)의 분석이다. 구현 결과와 현재 상태는 [인수인계](BACKEND_HANDOFF.md), [API 계약](API_CONTRACT.md), [DB 설계](DATABASE_DESIGN.md)를 본다. 이후 Spring Security와 OAuth 2.0 소셜 로그인이 추가되었다.
+
 기준은 `v2/backend`의 `a903fe5`다. 작업을 시작할 때 백엔드 Worktree와 별도 `v2/frontend` Worktree가 이 커밋을 가리켰다. 프런트 Worktree에는 이후 별도 작업이 생겼으며, 현황 분석의 근거는 기준 커밋에 있는 V1 파일이다. 아래 DB 구조는 Flyway SQL과 Entity를 대조한 결과다. 로컬 Docker 소켓 접근이 거부되어 실행 중인 DB의 카탈로그는 확인하지 못했다. 운영 DB의 적용 버전, 실제 행 수, 추가 제약 및 수동 운영 SQL 적용 상태는 확인 범위 밖이다.
 
 ## 요청이 처리되는 경로

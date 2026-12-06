@@ -18,6 +18,12 @@ Lightsail 인스턴스, Docker Compose, Caddy, PostgreSQL, GitHub Actions, GHCR�
 
 2026-12-02 운영 기록에는 기존 IP HTTPS와 첫 자동 배포 성공 이력, 이후 `LIGHTSAIL_AUTO_DEPLOY=false` 전환 재확인, 새 도메인의 공개 TLS 적용·검증 대기가 남아 있다. 이번 공개 웹 조회에서도 `breakdoze.com`의 HTTPS 상태를 확인하지 못했다. 운영 AWS·GitHub 설정과 SSH 호스트에는 접근하지 않았으므로 현재 TLS, 배포 SHA, Secret, 자동 배포 변수, 인스턴스 사양·리전, 실제 백업 주기·보존·복구 상태는 미검증이다. [2026-12-02 기록](../devlog/261202.md) · [V1 운영 절차](../beta-release.md)
 
+## V2 백엔드 운영 설정 (2026-12-06 구현 반영)
+
+- 환경 변수: `BREAKDOZE_PUBLIC_URL`(운영 `https://breakdoze.com`), `BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID`/`_SECRET`, `BREAKDOZE_OAUTH_APPLE_CLIENT_ID`/`_TEAM_ID`/`_KEY_ID`/`_PRIVATE_KEY`. 현재 `compose.production.yml`은 이 값을 backend에 전달하지 않으므로 전환 작업에서 추가한다. `BREAKDOZE_DEV_LOGIN_ENABLED`는 운영에서 설정하지 않는다(HTTPS 공개 주소이면 켜도 기동이 거부된다).
+- Caddy `/api/*` 허용 목록에 V2 경로와 `PATCH`·`DELETE`를 추가한다. 경로 목록은 [API 계약 9절](API_CONTRACT.md#9-배포-연동-운영-적용-전-필요-이번-작업-범위-밖)이다. OAuth 콜백도 `/api` 아래라 Caddy의 접두사 제거 규칙을 그대로 쓴다.
+- 로그인 세션은 백엔드 메모리에 있으므로 백엔드 컨테이너 교체 때 회원이 다시 로그인한다. `-Xmx384m`에서 세션 수가 문제가 되는지는 운영 지표로 확인한다.
+
 ## V2 라우팅과 readiness
 
 이 절부터는 Phase 1과 API 합의 이후 검증할 구성 초안이다. [작업 재개 절차](BACKEND_HANDOFF.md#작업-재개-절차)
