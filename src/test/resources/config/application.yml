@@ -23,3 +23,9 @@ breakdoze:
     roll-limit:
       capacity: 100000
       window: 1m
+  bubble:
+    cleanup-interval-ms: 3600000
+    # 모든 MockMvc 요청이 127.0.0.1이라 IP 한도만 넓힌다. 회원·신고자별 한도는 운영값으로 검증한다.
+    guest-report-ip-limit:
+      capacity: 100000
+      window: 10m

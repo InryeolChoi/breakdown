@@ -66,3 +66,18 @@ breakdoze:
     roll-limit:
       capacity: 20
       window: 1m
+  bubble:
+    # 노출 24시간과 자동 숨김 기준은 잠정값이다.
+    visible-duration: 24h
+    hide-after-reports: 3
+    evidence-retention: 30d
+    cleanup-interval-ms: 600000
+    post-limit:
+      capacity: 5
+      window: 1m
+    report-limit:
+      capacity: 10
+      window: 10m
+    guest-report-ip-limit:
+      capacity: 30
+      window: 10m
