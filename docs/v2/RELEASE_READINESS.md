@@ -9,7 +9,7 @@
 - 통합 브랜치의 프런트 이미지는 운영 빌드 기본값인 `NEXT_PUBLIC_TRAVEL_API=http`로 빌드된다. 공항 화면은 처음에 `GET /api/auth/me`를 부른다.
 - 현재 Caddy는 `/api/`에서 V1 경로만 통과시킨다. 그래서 새 프런트만 배포되면 첫 요청이 404가 되고 공항이 "연결이 불안정해요"에서 멈춘다.
 - 현재 `compose.production.yml`은 `BREAKDOZE_PUBLIC_URL`을 넘기지 않는다. 그러면 백엔드가 기본값 `http://127.0.0.1:13000`을 쓴다. 이 경우 OAuth Redirect URI가 틀리고, 로그인 쿠키의 `Secure` 보정과 HTTPS 개발 로그인 차단도 꺼진다.
-- 자동 배포 경로는 이 릴리스를 거부한다. `src/main/resources/db`와 `application.yml`이 바뀌었기 때문이다(`scripts/deploy-verified-release.py`의 `MANUAL_PATHS`). V12–V15는 **수동 배포 경로**로만 적용한다.
+- 자동 배포 경로는 이 릴리스를 거부한다. `src/main/resources/db`와 `application.yml`이 바뀌었기 때문이다(`scripts/deploy-verified-release.py`의 `MANUAL_PATHS`). V12 이후 마이그레이션은 **수동 배포 경로**로 적용한다.
 
 ## 1. OAuth 설정
 
@@ -57,7 +57,7 @@
 | 변수 | 대상 | 값 | 비고 |
 | --- | --- | --- | --- |
 | `BREAKGROUND_SITE`, `BREAKGROUND_TLS`, `BREAKGROUND_PUBLIC_SITE` | gateway | 기존 유지 | |
-| `BREAKGROUND_DB_PASSWORD`, `BREAKGROUND_APP_DB_*`, `BREAKGROUND_FLYWAY_DB_*` | postgres·backend | 기존 유지 | V15는 `breakground_app` 역할이 있으면 V2 테이블 권한을 준다. Flyway는 소유자 계정으로 돈다. |
+| `BREAKGROUND_DB_PASSWORD`, `BREAKGROUND_APP_DB_*`, `BREAKGROUND_FLYWAY_DB_*` | postgres·backend | 기존 유지 | V15는 이미 생성된 `breakground_app`에 V2 권한을 준다. V15 이후 역할을 생성할 때는 `deploy/limit-db-roles.sql`로 V2 소유권과 앱 권한을 설정한다. Flyway는 소유자 계정으로 실행한다. |
 | `SERVER_FORWARD_HEADERS_STRATEGY` | backend | `framework`(Compose에 이미 있음) | 지우면 CSRF·게스트 쿠키에 `Secure`가 빠진다(로컬 확인). |
 | **`BREAKDOZE_PUBLIC_URL`** | backend | `https://breakdoze.com` | **필수.** 끝에 `/`를 붙이지 않는다. OAuth Redirect URI, 로그인 후 복귀, 세션 쿠키 `Secure`, 개발 로그인 차단의 기준이다. |
 | `BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID`, `BREAKDOZE_OAUTH_GOOGLE_CLIENT_SECRET` | backend | 비밀값 | 둘 다 있어야 Google이 켜진다. |
@@ -160,13 +160,15 @@ pg_restore --list /path/to/backups/breakground-*-pre-v2.dump > /dev/null
 
 1. 격리 컨테이너에 빈 DB를 만들고 `pg_restore --exit-on-error`로 복원한다.
 2. `select max(version::int) from flyway_schema_history where success`가 `11`인지 확인한다. 방·익명 사용자·신고 행 수를 운영과 대조한다.
-3. 복원본에 **새 백엔드 이미지**를 Flyway를 켠 상태로 붙인다. 로그에 V12–V15 적용이 나와야 하고, `GET /destinations`가 7개 항목을 돌려줘야 한다.
+3. 복원본에 **새 백엔드 이미지**를 Flyway를 켠 상태로 붙인다. 로그에 대상 버전까지 적용이 나와야 하고, `GET /destinations`가 7개 항목을 돌려줘야 한다.
 4. 같은 복원본에 **이전 백엔드 이미지**를 `SPRING_FLYWAY_ENABLED=false`로 붙인다. `GET /rooms`가 정상인지 확인한다. 롤백 경로를 검증하는 단계다.
 5. 각 단계에 걸린 시간을 기록한다. 실제 복구 목표 시간은 이 값으로 정한다.
 
 **실제 복원(데이터 손상 때만).** 서비스를 멈춘다. 백업 시점 이후의 쓰기(회원·여행·비눗방울·채팅)가 사라진다는 점을 확인하고 승인받는다. 새 DB에 복원하고 연결을 바꾼다. 기존 볼륨은 지우지 않는다.
 
-## 6. Flyway V12–V15 적용
+## 6. Flyway 적용과 DB 권한
+
+V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](../../deploy/limit-db-roles.sql)을 실행한 다음 `breakground_flyway`로 V12 이후를 적용한다. 역할을 V15 이후에 구성하는 경우에도 같은 SQL을 관리자 권한으로 실행한다. 이미 적용된 V15는 수정하거나 다시 실행하지 않는다. 배포 전 `breakground_app`으로 V1·V2 조회와 쓰기를 점검하고 Flyway 이력 쓰기, 카탈로그 변경 및 DDL 권한이 없는지 확인한다.
 
 | 버전 | 내용 | V1 영향 |
 | --- | --- | --- |
@@ -174,6 +176,8 @@ pg_restore --list /path/to/backups/breakground-*-pre-v2.dump > /dev/null
 | V13 | `member`, `travel_session` | 없음 |
 | V14 | `bubble`, `bubble_report` | 없음 |
 | V15 | `breakground_app` 역할이 있으면 V2 테이블·시퀀스 권한 부여 | 없음 |
+| V16 | 주체당 활성 여행 하나를 보장하는 유일 인덱스 | 기존 활성 여행이 여러 건이면 최신 한 건을 유지하고 나머지는 대체 종료로 보존 |
+| V17 | 회원 발권 브라우저 해시용 nullable 컬럼 추가 | 기존 회원 여행의 브라우저 값은 NULL |
 
 - 네 마이그레이션은 모두 **추가만** 한다. V1 테이블을 바꾸거나 지우는 문장은 없다(`ALTER`·`DROP` 없음). 그래서 이전 백엔드를 같은 DB에 다시 붙일 수 있다.
 - 적용은 새 백엔드 컨테이너가 기동할 때 Flyway가 한다(`SPRING_FLYWAY_USER`, 소유자 계정). 별도 수동 SQL은 없다.
@@ -209,7 +213,7 @@ pg_restore --list /path/to/backups/breakground-*-pre-v2.dump > /dev/null
 4. **백엔드 교체**
    - 체크아웃을 릴리스 SHA로 옮긴다.
    - `docker compose -f compose.production.yml up -d --no-deps backend`를 실행한다. 새 백엔드 digest를 쓰고 Flyway는 켠다.
-   - V12–V15 적용 로그와 `GET /api/rooms`(V1)를 확인한다.
+   - 대상 Flyway 버전까지 적용된 로그와 `GET /api/rooms`(V1)를 확인한다.
    - 이 시점의 운영 프런트는 아직 Mock 기반 V2라서 V2 API를 부르지 않는다. 화면은 그대로다.
 5. **Caddy 전환**
    - `docker compose exec gateway caddy validate --config /etc/caddy/Caddyfile`가 통과해야 한다.
@@ -227,7 +231,7 @@ pg_restore --list /path/to/backups/breakground-*-pre-v2.dump > /dev/null
 | --- | --- | --- |
 | 6–7단계 프런트 | 이전 프런트 digest로 되돌린다. 이전 프런트는 Mock 기반이라 백엔드·Caddy와 무관하게 동작한다. | 영향 없음 |
 | 5단계 Caddy | 이전 Caddyfile로 `caddy reload`. 새 프런트가 이미 올라갔다면 프런트도 함께 되돌린다. | 영향 없음 |
-| 4단계 백엔드 기동·마이그레이션 실패 | 이전 백엔드 digest를 `SPRING_FLYWAY_ENABLED=false`로 기동한다. V12–V15 테이블은 남겨 둔다. 이전 백엔드는 이 테이블을 쓰지 않는다. | 지우지 않는다 |
+| 4단계 백엔드 기동·마이그레이션 실패 | 이전 백엔드 digest를 `SPRING_FLYWAY_ENABLED=false`로 기동한다. V2의 테이블과 데이터는 보존한다. 이전 백엔드는 이 테이블을 쓰지 않는다. | 지우지 않는다 |
 | DB 손상 | 5절의 실제 복원. 사용자 승인이 필요하다. | 백업 이후 쓰기 손실 |
 
 - 롤백 뒤에는 실제 컨테이너 이미지 ID와 `active.json`을 대조한다. 그다음 새 배포를 다시 시작한다.
