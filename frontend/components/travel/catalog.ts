@@ -12,6 +12,30 @@ export type Destination = typeof destinations[number];
 export type Slug = Destination['slug'];
 export type SceneKey = 'airport' | Destination['sceneKey'];
 
+/** Die face of a travel destination: its position in this catalog, matching the server's `dice_face`. */
+export function diceFace(slug: string): number | null {
+  const index = destinations.findIndex(place => place.slug === slug);
+  return index < 0 || slug === 'stay-home' ? null : index + 1;
+}
+
+/**
+ * The local destination to render for a place the server returned, or undefined when this build
+ * cannot open it. A place must have a scene here (slug and sceneKey both match the local catalog)
+ * and, for a normal trip, still be open to this user in the server catalog (listed, and not marked
+ * `accessible: false`). The cancelled-flight room is not checked against the catalog: the server
+ * keeps it open to everyone and the catalog is not needed to reopen it.
+ */
+export function playableDestination(
+  place: {slug: string; sceneKey?: string} | undefined,
+  catalog?: readonly {slug: string; accessible?: boolean}[],
+): Destination | undefined {
+  const local = place && destinations.find(item => item.slug === place.slug);
+  if (!local || (place.sceneKey !== undefined && place.sceneKey !== local.sceneKey)) return undefined;
+  if (local.slug !== 'stay-home' && catalog &&
+    !catalog.some(item => item.slug === local.slug && item.accessible !== false)) return undefined;
+  return local;
+}
+
 export const travelPolicy = {
   freeDestination: 'quy-nhon' as Slug,
   cancellationChance: 1 / 7,
