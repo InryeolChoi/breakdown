@@ -7,7 +7,7 @@ import com.breakground.common.api.V2RateLimit;
 import com.breakground.destination.Destination;
 import com.breakground.destination.DestinationService;
 import com.breakground.destination.DestinationType;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,17 +28,19 @@ public class TravelService {
     private final TravelProperties properties;
     private final V2RateLimit rateLimit;
     private final Clock clock;
+    private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
 
     public TravelService(TravelSessionRepository sessions, DestinationService destinations, TravelRandom random,
                          TravelProperties properties, V2RateLimit rateLimit, Clock clock,
-                         PlatformTransactionManager transactionManager) {
+                         JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
         this.sessions = sessions;
         this.destinations = destinations;
         this.random = random;
         this.properties = properties;
         this.rateLimit = rateLimit;
         this.clock = clock;
+        this.jdbc = jdbc;
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
@@ -54,26 +56,24 @@ public class TravelService {
             rateLimit.acquire("v2-roll-ip", clientIp, properties.guestRollIpLimit());
         }
         rateLimit.acquire("v2-roll", ownerKey(owner), properties.rollLimit());
-        Optional<TravelSession> replay = findByKey(owner, idempotencyKey);
-        if (replay.isPresent()) {
-            return new RollResult(replay.get(), false);
-        }
-        try {
-            TravelSession created = transaction.execute(status -> {
-                Destination destination = draw(viewer.isMember());
-                TravelSession session = sessions.saveAndFlush(new TravelSession(owner, destination, idempotencyKey, now()));
-                if (owner.memberId() != null) {
-                    sessions.replaceOpenMemberSessions(owner.memberId(), session.getId(), session.getStartedAt());
-                } else {
-                    sessions.replaceOpenGuestSessions(owner.guestHash(), session.getId(), session.getStartedAt());
-                }
-                return session;
-            });
+        return transaction.execute(status -> {
+            // PostgreSQL releases this owner lock at commit or rollback, even across app instances.
+            jdbc.queryForList("select pg_advisory_xact_lock(hashtextextended(?, 0))", "travel:" + ownerKey(owner));
+            Optional<TravelSession> replay = findByKey(owner, idempotencyKey);
+            if (replay.isPresent()) {
+                return new RollResult(replay.get(), false);
+            }
+
+            Destination destination = draw(viewer.isMember());
+            Instant startedAt = now();
+            if (owner.memberId() != null) {
+                sessions.replaceOpenMemberSessions(owner.memberId(), startedAt);
+            } else {
+                sessions.replaceOpenGuestSessions(owner.guestHash(), startedAt);
+            }
+            TravelSession created = sessions.saveAndFlush(new TravelSession(owner, destination, idempotencyKey, startedAt));
             return new RollResult(created, true);
-        } catch (DataIntegrityViolationException raced) {
-            // 같은 키의 동시 요청이 먼저 저장했다. 실패한 트랜잭션은 끝났으므로 밖에서 승자 행을 읽는다.
-            return new RollResult(findByKey(owner, idempotencyKey).orElseThrow(() -> raced), false);
-        }
+        });
     }
 
     /** 결항을 먼저 뽑고, 아니면 현재 사용자가 이용할 수 있는 활성 정상 여행지에서 균등하게 고른다. */
@@ -135,7 +135,7 @@ public class TravelService {
         } catch (IllegalArgumentException e) {
             throw new ApiException(ErrorCode.SESSION_NOT_FOUND);
         }
-        TravelSession session = sessions.findById(id).orElseThrow(() -> new ApiException(ErrorCode.SESSION_NOT_FOUND));
+        TravelSession session = sessions.findForUpdate(id).orElseThrow(() -> new ApiException(ErrorCode.SESSION_NOT_FOUND));
         if (session.getMemberId() != null) {
             if (!viewer.isMember()) {
                 throw new ApiException(ErrorCode.AUTHENTICATION_REQUIRED);

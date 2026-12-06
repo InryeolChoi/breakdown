@@ -18,6 +18,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.LocalDateTime;
+import java.util.concurrent.TimeUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -193,6 +194,60 @@ class TravelApiTest {
     }
 
     @Test
+    void concurrentDistinctMemberRollsLeaveOneActiveTrip() throws Exception {
+        assertConcurrentDistinctRolls(v2.member("concurrent"));
+    }
+
+    @Test
+    void concurrentDistinctGuestRollsLeaveOneActiveTrip() throws Exception {
+        assertConcurrentDistinctRolls(v2.guest());
+    }
+
+    private void assertConcurrentDistinctRolls(TestBrowser owner) throws Exception {
+        String original = read(owner.perform(roll(UUID.randomUUID())), "$.sessionId");
+        UUID firstKey = UUID.randomUUID();
+        UUID secondKey = UUID.randomUUID();
+        TestBrowser firstTab = owner.anotherTab();
+        TestBrowser secondTab = owner.anotherTab();
+        try (ExecutorService pool = Executors.newFixedThreadPool(2);
+             var connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            try (var lock = connection.prepareStatement("select id from travel_session where id = ?::uuid for update")) {
+                lock.setString(1, original);
+                lock.executeQuery().close();
+            }
+            Future<MvcResult> first = pool.submit(() -> firstTab.perform(roll(firstKey)));
+            Future<MvcResult> second = pool.submit(() -> secondTab.perform(roll(secondKey)));
+            try {
+                int waiting = 0;
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (waiting < 2 && System.nanoTime() < deadline) {
+                    waiting = jdbc.queryForObject("""
+                            select count(*) from pg_stat_activity
+                            where datname = current_database() and wait_event_type = 'Lock'
+                              and (query ilike '%travel_session%' or query ilike '%pg_advisory_xact_lock%')
+                            """, Integer.class);
+                    if (waiting < 2) Thread.sleep(20);
+                }
+                assertEquals(2, waiting, "Both requests must reach their transaction lock");
+            } finally {
+                connection.rollback();
+            }
+            assertEquals(201, first.get(10, TimeUnit.SECONDS).getResponse().getStatus());
+            assertEquals(201, second.get(10, TimeUnit.SECONDS).getResponse().getStatus());
+        }
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from travel_session
+                where idempotency_key in (?, ?) and ended_at is null
+                """, Integer.class, firstKey, secondKey));
+        assertEquals(2, jdbc.queryForObject("""
+                select count(*) from travel_session
+                where (id = ?::uuid or idempotency_key in (?, ?))
+                  and end_reason = 'REPLACED' and ended_at >= started_at
+                """, Integer.class, original, firstKey, secondKey));
+    }
+
+    @Test
     void aNewRollReplacesTheOwnersPreviousOpenTrip() throws Exception {
         TestBrowser guest = v2.guest();
         String first = read(guest.perform(roll(UUID.randomUUID())), "$.sessionId");
@@ -256,6 +311,44 @@ class TravelApiTest {
         assertEquals(200, again.getResponse().getStatus());
         assertEquals("2026-12-06T03:05:00Z", read(again, "$.endedAt"));
         assertEquals("SESSION_ENDED", read(guest.perform(get("/travel/sessions/" + id)), "$.code"));
+    }
+
+    @Test
+    void manualEndDoesNotOverwriteAConcurrentReplacement() throws Exception {
+        TestBrowser guest = v2.guest();
+        String id = read(guest.perform(roll(UUID.randomUUID())), "$.sessionId");
+        clock.set(now.plusMinutes(10));
+        try (ExecutorService pool = Executors.newSingleThreadExecutor();
+             var connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            try (var replacement = connection.prepareStatement("""
+                    update travel_session set ended_at = started_at + interval '5 minutes', end_reason = 'REPLACED'
+                    where id = ?::uuid
+                    """)) {
+                replacement.setString(1, id);
+                assertEquals(1, replacement.executeUpdate());
+            }
+            Future<MvcResult> end = pool.submit(() -> guest.perform(post("/travel/sessions/" + id + "/end")));
+            try {
+                int waiting = 0;
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (waiting == 0 && System.nanoTime() < deadline) {
+                    waiting = jdbc.queryForObject("""
+                            select count(*) from pg_stat_activity
+                            where datname = current_database() and wait_event_type = 'Lock'
+                              and query ilike '%travel_session%'
+                            """, Integer.class);
+                    if (waiting == 0) Thread.sleep(20);
+                }
+                assertEquals(1, waiting, "End must reach the row that another transaction is closing");
+            } finally {
+                connection.commit();
+            }
+            MvcResult result = end.get(10, TimeUnit.SECONDS);
+            assertEquals(200, result.getResponse().getStatus());
+            assertEquals("2026-12-06T03:05:00Z", read(result, "$.endedAt"));
+        }
+        assertEquals("REPLACED", jdbc.queryForObject("select end_reason from travel_session where id = ?::uuid", String.class, id));
     }
 
     @Test

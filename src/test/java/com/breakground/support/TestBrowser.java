@@ -64,6 +64,13 @@ public class TestBrowser {
         return result;
     }
 
+    public TestBrowser anotherTab() {
+        TestBrowser tab = new TestBrowser(mvc);
+        tab.cookies.putAll(cookies);
+        tab.session = session;
+        return tab;
+    }
+
     public String cookie(String name) {
         return cookies.get(name);
     }
