@@ -513,6 +513,11 @@ test.describe('development server, member through the development login', () => 
     await departForMemberDestination(page);
     await page.route('**/api/auth/me', route => route.request().method() === 'GET'
       ? route.fulfill({status: 503, json: {code: 'INTERNAL_ERROR'}}) : route.continue());
+    // A slow trip lookup: the member's key must not wait for the server to refuse the guest.
+    await page.route('**/api/travel/sessions/*', async route => {
+      if (route.request().method() === 'GET') await new Promise(resolve => setTimeout(resolve, 5_000));
+      await route.continue().catch(() => undefined);
+    });
     await page.getByRole('button', {name: '설정'}).click();
     await page.getByRole('button', {name: '내 계정'}).click();
     await page.getByRole('button', {name: '로그아웃'}).click();

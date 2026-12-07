@@ -93,6 +93,10 @@ export default function TravelApp() {
   // handler closed over may be stale: a roll can have started or answered in the meantime.
   const view = useRef({stage, trip});
   view.current = {stage, trip};
+  // Who held the trip on screen when it first appeared: a member's trip, or a guest's that a later
+  // login in this tab does not change. The member is known before any trip is set (restore, roll).
+  const tripOwner = useRef<{id: string; guest: boolean} | undefined>(undefined);
+  if (trip && tripOwner.current?.id !== trip.sessionId) tripOwner.current = {id: trip.sessionId, guest: member === null};
   const audio = useRef<ReturnType<typeof startAmbience> | undefined>(undefined);
   const scene: SceneKey = stage === 'arrived' ? trip?.outcome === 'STAY_HOME' ? 'stay-home' : trip?.destination.sceneKey ?? 'quy-nhon' : 'airport';
   // Every place with an explorable world (all but the airport and the cancelled-flight room) shares
@@ -401,9 +405,9 @@ export default function TravelApp() {
   /**
    * After a logout or withdrawal succeeds, before the account check. Answers to requests made for the
    * old account are dropped (`accountGeneration`, the roll lock), and whatever was drawn or opened
-   * closes at once: a roll in progress, a ticket, or a trip, since the screen cannot tell a member's
-   * trip from a guest's. A departed trip keeps its key for `reopenGuestTrip`, which asks the server.
-   * Returns that key.
+   * closes at once: a roll in progress, a ticket, or a trip. A member's trip loses its key now: the
+   * guest can neither continue nor end it. A guest's departed trip (opened before a login in this tab)
+   * keeps its key for `reopenGuestTrip`, which asks the server. Returns that key.
    */
   function clearMemberView() {
     accountGeneration.current++;
@@ -416,7 +420,8 @@ export default function TravelApp() {
     // Until the guest catalog arrives, open only what the server last called public.
     setCatalog(places => places.map(place => ({...place, accessible: place.accessible && place.accessLevel === 'PUBLIC'})));
     const {stage: shown, trip: drawn} = view.current;
-    const departed = shown === 'flight' || shown === 'arrived' ? readTripKey() : null;
+    const guestTrip = drawn !== undefined && tripOwner.current?.id === drawn.sessionId && tripOwner.current.guest;
+    const departed = guestTrip && (shown === 'flight' || shown === 'arrived') ? readTripKey() : null;
     if (shown !== 'airport' || drawn) {
       if (!departed) clearTripKey();
       resetTrip();
