@@ -16,7 +16,7 @@ def check_spring(spring_dir):
     results = [ET.parse(path).getroot() for path in glob.glob(f"{spring_dir}/TEST-*.xml")]
     required = {
         "ChatWebSocketRateLimitTest", "ChatReportIntegrationTest", "MessageRepositoryTest", "RateLimiterTest",
-        "V2SchemaTest", "V2SecurityTest", "TravelApiTest", "BubbleApiTest", "AuthPropertiesTest",
+        "V2SchemaTest", "V2SecurityTest", "TravelApiTest", "BubbleApiTest", "AuthPropertiesTest", "HealthEndpointTest",
     }
     executed = {suite.attrib["name"].rsplit(".", 1)[-1] for suite in results if int(suite.attrib["tests"]) > 0}
     if not required <= executed or any(int(s.attrib[key]) for s in results for key in ("failures", "errors", "skipped")):

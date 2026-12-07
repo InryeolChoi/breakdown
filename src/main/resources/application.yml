@@ -31,6 +31,16 @@ rate-limit:
     window: 10m
   room-connections: 200
 
+# Health only, without details, for the container health check. Caddy does not route /actuator.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
 server:
   servlet:
     session:

@@ -15,6 +15,8 @@ services:
       BREAKGROUND_SITE: ${BREAKGROUND_SITE:?Set the site address}
       BREAKGROUND_TLS: ${BREAKGROUND_TLS:-}
       BREAKGROUND_PUBLIC_SITE: ${BREAKGROUND_PUBLIC_SITE:-breakdoze.com}
+      # Providers whose login paths the gateway opens: google, or google|apple once Apple is configured.
+      BREAKDOZE_OAUTH_PROVIDERS: ${BREAKDOZE_OAUTH_PROVIDERS:-google}
     ports:
       - "${BREAKGROUND_BIND_IP:-0.0.0.0}:${BREAKGROUND_HTTP_PORT:-80}:80"
       - "${BREAKGROUND_BIND_IP:-0.0.0.0}:${BREAKGROUND_HTTPS_PORT:-443}:443"
@@ -46,6 +48,23 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${BREAKGROUND_APP_DB_PASSWORD:-${BREAKGROUND_DB_PASSWORD}}
       SPRING_FLYWAY_USER: ${BREAKGROUND_FLYWAY_DB_USER:-breakground}
       SPRING_FLYWAY_PASSWORD: ${BREAKGROUND_FLYWAY_DB_PASSWORD:-${BREAKGROUND_DB_PASSWORD}}
+      # V2 login. The public HTTPS URL is required: it builds OAuth redirect URIs, forces Secure on
+      # the login cookie and keeps the development login off. Unset providers are simply not offered.
+      BREAKDOZE_PUBLIC_URL: ${BREAKDOZE_PUBLIC_URL:?Set the public HTTPS URL, e.g. https://breakdoze.com}
+      BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID: ${BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID:-}
+      BREAKDOZE_OAUTH_GOOGLE_CLIENT_SECRET: ${BREAKDOZE_OAUTH_GOOGLE_CLIENT_SECRET:-}
+      BREAKDOZE_OAUTH_APPLE_CLIENT_ID: ${BREAKDOZE_OAUTH_APPLE_CLIENT_ID:-}
+      BREAKDOZE_OAUTH_APPLE_TEAM_ID: ${BREAKDOZE_OAUTH_APPLE_TEAM_ID:-}
+      BREAKDOZE_OAUTH_APPLE_KEY_ID: ${BREAKDOZE_OAUTH_APPLE_KEY_ID:-}
+      BREAKDOZE_OAUTH_APPLE_PRIVATE_KEY: ${BREAKDOZE_OAUTH_APPLE_PRIVATE_KEY:-}
+    # Healthy once Flyway has finished and the database answers. The V1 rollback images have no
+    # /actuator/health, so the room API (what the release check already reads) stands in for them.
+    healthcheck:
+      test: [CMD-SHELL, "curl -fs -m 3 -o /dev/null http://127.0.0.1:8080/actuator/health || curl -fs -m 3 -o /dev/null http://127.0.0.1:8080/rooms"]
+      interval: 10s
+      timeout: 5s
+      start_period: 90s
+      retries: 6
     depends_on:
       postgres:
         condition: service_healthy
