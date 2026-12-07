@@ -45,7 +45,7 @@ BREAKDOZE_DEV_LOGIN_ENABLED=true ./gradlew bootRun
 1. Google OAuth 클라이언트와 Apple Services ID·Sign in with Apple 키를 만들고 리다이렉트 URI `https://breakdoze.com/api/login/oauth2/code/{google|apple}`을 등록한다.
 2. 운영 `.env`·Compose에 `BREAKDOZE_PUBLIC_URL=https://breakdoze.com`과 제공자 비밀값을 넣는다(`compose.production.yml`의 backend `environment`에 전달 항목 추가 필요). 기존 `SERVER_FORWARD_HEADERS_STRATEGY=framework`를 유지한다.
 3. Caddy `/api` 허용 목록에 V2 경로를 추가하고 `PATCH`·`DELETE`를 허용한다. `auth/dev-login`은 넣지 않는다. 목록은 [API 계약 9절](API_CONTRACT.md#9-배포-연동-운영-적용-전-필요-이번-작업-범위-밖).
-4. [DB 적용 순서](DATABASE_DESIGN.md#검증)와 [수동 전환 계획](INFRA_PLAN.md#첫-수동-전환과-롤백)에 따라 백업·복원 리허설 후 `V12`–`V15`를 적용한다.
+4. [DB 적용 순서](DATABASE_DESIGN.md#검증)와 [수동 전환 계획](INFRA_PLAN.md#첫-수동-전환과-롤백)에 따라 백업·복원 리허설 후 `V12`–`V17`을 적용한다. 역할 분리 복원과 롤백 호환성은 [출시 준비](RELEASE_READINESS.md#5-db-백업과-복원)를 따른다.
 5. 실제 Google·Apple 계정으로 HTTPS 스테이징에서 로그인 왕복을 확인한다(아래 미검증 항목).
 
 ## 미검증·남은 위험

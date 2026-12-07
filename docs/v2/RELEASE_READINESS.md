@@ -1,6 +1,6 @@
 # V2 출시 준비: 운영 배포 절차
 
-`v2/integration`(프런트 `e412ed5` + 백엔드 `f583ba9`)을 운영에 올리기 위한 절차다. **이 문서는 운영 환경을 바꾸지 않는다.** 아래 Caddy·Compose 변경안은 저장소 파일에 아직 적용하지 않았다. 적용은 main 병합과 함께 사용자가 승인한 뒤 한다. 비밀값은 이 문서와 Git에 넣지 않는다.
+`v2/integration`(프런트 `e412ed5`와 백엔드 `f583ba9`의 통합, 그 뒤 리뷰 수정 포함)을 운영에 올리기 위한 절차다. **이 문서는 운영 환경을 바꾸지 않는다.** 아래 Caddy·Compose 변경안은 저장소 파일에 아직 적용하지 않았다. 적용은 main 병합과 함께 사용자가 승인한 뒤 한다. 비밀값은 이 문서와 Git에 넣지 않는다.
 
 관련 문서: [API 계약 9절](API_CONTRACT.md#9-배포-연동-운영-적용-전-필요-이번-작업-범위-밖) · [백엔드 인수인계](BACKEND_HANDOFF.md) · [인프라 계획](INFRA_PLAN.md#첫-수동-전환과-롤백) · [베타 배포 운영](../beta-release.md)
 
@@ -156,19 +156,60 @@ docker compose -f compose.production.yml exec -T postgres \
 pg_restore --list /path/to/backups/breakground-*-pre-v2.dump > /dev/null
 ```
 
-**복원 리허설(운영 DB를 건드리지 않는다).** 별도 PostgreSQL 17 컨테이너에서 한다. 저장소의 `scripts/rehearse-beta-recovery.sh`와 같은 방식이다.
+**역할 분리와 복원 순서.** 운영 DB의 객체 소유자는 `breakground_flyway`이고 앱은 `breakground_app`으로 접속한다. 두 역할은 `breakground`(Compose의 `POSTGRES_USER`, 슈퍼유저) 아래에 있다. 역할은 클러스터 전역 객체라 `pg_dump`에 들어가지 않는다. 그런데 덤프의 `ALTER ... OWNER TO`와 `GRANT`는 이 역할을 가리킨다. **빈 클러스터에 역할 없이 복원하면 `pg_restore --exit-on-error`가 `role "breakground_flyway" does not exist`에서 멈춘다**(리허설에서 확인).
 
-1. 격리 컨테이너에 빈 DB를 만들고 `pg_restore --exit-on-error`로 복원한다.
-2. `select max(version::int) from flyway_schema_history where success`가 `11`인지 확인한다. 방·익명 사용자·신고 행 수를 운영과 대조한다.
-3. 복원본에 **새 백엔드 이미지**를 Flyway를 켠 상태로 붙인다. 로그에 대상 버전까지 적용이 나와야 하고, `GET /destinations`가 7개 항목을 돌려줘야 한다.
-4. 같은 복원본에 **이전 백엔드 이미지**를 `SPRING_FLYWAY_ENABLED=false`로 붙인다. `GET /rooms`가 정상인지 확인한다. 롤백 경로를 검증하는 단계다.
-5. 각 단계에 걸린 시간을 기록한다. 실제 복구 목표 시간은 이 값으로 정한다.
+빈 클러스터에 복원하는 순서(비밀번호는 `.env`의 값을 psql 프로세스 환경으로만 넘긴다):
 
-**실제 복원(데이터 손상 때만).** 서비스를 멈춘다. 백업 시점 이후의 쓰기(회원·여행·비눗방울·채팅)가 사라진다는 점을 확인하고 승인받는다. 새 DB에 복원하고 연결을 바꾼다. 기존 볼륨은 지우지 않는다.
+```sh
+# 1. 역할 준비: 빈 DB에서는 역할과 스키마 권한만 만든다(객체 블록은 건너뛴다).
+docker compose -f compose.production.yml exec -T \
+  -e BREAKGROUND_APP_DB_PASSWORD -e BREAKGROUND_FLYWAY_DB_PASSWORD postgres \
+  psql -X -U breakground -d postgres -f - < deploy/limit-db-roles.sql
+# 2. 새 DB를 만들고 소유자·권한을 보존해 복원한다(--no-owner, --no-acl을 쓰지 않는다).
+docker compose -f compose.production.yml exec -T postgres createdb -U breakground -O breakground breakground_restore
+docker compose -f compose.production.yml exec -T postgres \
+  pg_restore -U breakground --exit-on-error -d breakground_restore < /path/to/backups/<file>.dump
+# 3. 같은 스크립트를 복원한 DB에 다시 실행해 비밀번호, 소유권과 권한을 다시 맞춘다(반복 실행 안전).
+docker compose -f compose.production.yml exec -T \
+  -e BREAKGROUND_APP_DB_PASSWORD -e BREAKGROUND_FLYWAY_DB_PASSWORD postgres \
+  psql -X -U breakground -d breakground_restore -f - < deploy/limit-db-roles.sql
+```
+
+복원 뒤 확인:
+
+- 행 수가 원본과 같은지 확인한다(방, 익명 사용자, 메시지, 신고, 카탈로그, 회원, 여행, 비눗방울, 비눗방울 신고).
+- `select max(version::int) from flyway_schema_history where success`가 백업 시점의 버전인지 확인한다. 적용 전 백업이면 `11`, 적용 후 백업이면 `17`이다.
+- `select distinct tableowner from pg_tables where schemaname = 'public'`가 `breakground_flyway` 하나인지 확인한다.
+- 6절의 권한 쿼리를 실행한다. `breakground_app`으로 `CREATE TABLE`을 시도하면 `permission denied for schema public`이어야 한다.
+- 앱 계정으로 백엔드를 붙인다. `GET /rooms`, `GET /destinations`(7개), V1 쓰기(`POST /anonymoususer`, 메시지), V2 쓰기(추첨, 비눗방울)가 되는지 본다.
+
+**복원 리허설(2026-12-07, 운영 DB 미접촉).** 이 세션에서만 쓴 `postgres:17` 컨테이너 두 개를 썼다. 하나는 원본, 하나는 빈 클러스터다. 비밀번호는 테스트용 값을 썼고, 끝난 뒤 두 컨테이너를 지웠다.
+
+1. 원본 준비
+   - 운영과 같은 V1 백엔드(`680b3e1`의 백엔드 소스. `7d3ae32`·`a903fe5`·`54ee152`와 소스가 같다)를 소유자 계정으로 띄워 V1–V11을 적용했다.
+   - `limit-db-roles.sql`로 역할을 나눈 뒤 앱 계정으로 V1 쓰기를 했다.
+   - 릴리스 후보 백엔드를 `breakground_flyway`(Flyway)와 `breakground_app`(앱)으로 띄웠다. V12–V17이 적용됐다.
+   - 게스트 추첨, 회원 추첨, 비눗방울 작성과 V1 쓰기를 만들었다.
+2. 백업: 소유자 계정으로 `pg_dump -Fc`(약 40KB)를 받았다. `pg_restore --list`가 통과했다.
+3. 역할 없이 복원(대조군): `ALTER TYPE public.user_status OWNER TO breakground_flyway`에서 실패했다.
+   - 수정 전 `limit-db-roles.sql`은 빈 DB에서 `type "public.user_status" does not exist`로 전체 롤백돼 역할을 만들지 못했다.
+   - 그래서 V1 객체 블록도 V2 블록처럼 객체가 있을 때만 실행하도록 바꿨다.
+4. 위 1–3단계 순서로 복원했다.
+   - 열 개 집계(Flyway 이력 포함)가 원본과 같았다.
+   - Flyway 최대 버전은 17, 테이블 소유자는 `breakground_flyway` 하나였다.
+   - 앱 계정 권한은 다음과 같았다.
+     - 여행 INSERT, 비눗방울 신고 DELETE, 회원 시퀀스 USAGE: 있다.
+     - 카탈로그 UPDATE, Flyway 이력 INSERT, 스키마 CREATE: 없다. `CREATE TABLE`은 거부됐다.
+5. 복원 DB에 릴리스 후보를 앱 계정으로 붙였다.
+   - Flyway는 "up to date"였다. 카탈로그는 7개였다.
+   - 복원된 게스트 여행은 원래 쿠키로 `200` 조회됐다.
+   - 게스트 재추첨(기존 여행 대체), 회원 로그인·비눗방울 조회·재추첨, V1 쓰기가 모두 성공했다.
+6. 같은 DB에 V1 백엔드(롤백 대상)를 Flyway를 켠 채 붙였다. "up to date"로 기동했고 `GET /rooms`와 V1 쓰기가 성공했다.
+7. 걸린 시간은 원본 준비부터 끝까지 약 25초였다(로컬, 데이터 수십 행). 실제 복구 목표 시간은 운영 데이터 크기로 다시 잰다.
 
 ## 6. Flyway 적용과 DB 권한
 
-V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](../../deploy/limit-db-roles.sql)을 실행한 다음 `breakground_flyway`로 V12 이후를 적용한다. 역할을 V15 이후에 구성하는 경우에도 같은 SQL을 관리자 권한으로 실행한다. 이미 적용된 V15는 수정하거나 다시 실행하지 않는다. 배포 전 `breakground_app`으로 V1·V2 조회와 쓰기를 점검하고 Flyway 이력 쓰기, 카탈로그 변경 및 DDL 권한이 없는지 확인한다.
+V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](../../deploy/limit-db-roles.sql)을 실행한 다음 `breakground_flyway`로 V12–V17을 적용한다. 역할을 V15 이후에 구성하는 경우에도 같은 SQL을 관리자 권한으로 실행한다. 이미 적용된 V15는 수정하거나 다시 실행하지 않는다. 배포 전 `breakground_app`으로 V1·V2 조회와 쓰기를 점검하고 Flyway 이력 쓰기, 카탈로그 변경 및 DDL 권한이 없는지 확인한다.
 
 | 버전 | 내용 | V1 영향 |
 | --- | --- | --- |
@@ -176,13 +217,17 @@ V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](
 | V13 | `member`, `travel_session` | 없음 |
 | V14 | `bubble`, `bubble_report` | 없음 |
 | V15 | `breakground_app` 역할이 있으면 V2 테이블·시퀀스 권한 부여 | 없음 |
-| V16 | 주체당 활성 여행 하나를 보장하는 유일 인덱스 | 기존 활성 여행이 여러 건이면 최신 한 건을 유지하고 나머지는 대체 종료로 보존 |
-| V17 | 회원 발권 브라우저 해시용 nullable 컬럼 추가 | 기존 회원 여행의 브라우저 값은 NULL |
+| V16 | 같은 주체의 활성 여행이 여러 건이면 최신 한 건만 남기고 나머지를 `REPLACED`로 종료(`UPDATE`). 그 뒤 주체당 활성 여행 하나를 강제하는 부분 유일 인덱스 두 개 | 없음. **구형 HTTP V2 백엔드와 호환되지 않는다**(아래 롤백) |
+| V17 | V13의 비유일 활성 여행 인덱스 두 개 삭제(`DROP INDEX`, V16 인덱스가 대신함). 회원 발권 브라우저 해시용 nullable 컬럼과 CHECK 제약 추가 | 없음. 기존 회원 여행의 값은 NULL |
 
-- 네 마이그레이션은 모두 **추가만** 한다. V1 테이블을 바꾸거나 지우는 문장은 없다(`ALTER`·`DROP` 없음). 그래서 이전 백엔드를 같은 DB에 다시 붙일 수 있다.
+- V12–V15는 새 객체만 추가한다. V16·V17은 V2 테이블인 `travel_session`의 행과 인덱스를 바꾼다. 하지만 **V1 테이블을 바꾸거나 지우는 문장은 없다.** 그래서 V1 백엔드는 V17 스키마에서도 그대로 동작한다(5절 리허설). 구형 HTTP V2 백엔드는 V16 이후 동작하지 않는다(롤백 계획).
+- V16의 `UPDATE`가 닫은 중복 활성 여행은 되돌리지 않는다. 사용자는 이미 새 여행으로 대체된 상태였다.
 - 적용은 새 백엔드 컨테이너가 기동할 때 Flyway가 한다(`SPRING_FLYWAY_USER`, 소유자 계정). 별도 수동 SQL은 없다.
-- 적용 뒤 다음을 확인한다.
-  - `flyway_schema_history`의 최대 버전이 `15`다.
+- **적용 완료 기준.** 다음이 모두 맞아야 다음 단계로 간다.
+  - 백엔드 로그에 `Successfully applied 6 migrations ... now at version v17`이 있다. 재기동이면 `Schema "public" is up to date`다.
+  - `select version, success from flyway_schema_history where version::int >= 12 order by installed_rank`가 `12`부터 `17`까지 모두 `t`다. 최대 버전은 `17`이다.
+  - `select indexname from pg_indexes where tablename = 'travel_session' and indexname like 'uq_travel_session_%_open'`이 두 행이다.
+  - `select 1 from information_schema.columns where table_name = 'travel_session' and column_name = 'member_browser_hash'`이 한 행이다.
   - 다음 쿼리가 모두 true다. `\dp destination`으로 권한 표를 봐도 된다.
 
     ```sql
@@ -192,9 +237,8 @@ V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](
     ```
 
 - 로컬 검증(통합 브랜치):
-  - 빈 DB에 V1→V15를 적용한 뒤 Spring 테스트 158건이 통과했다.
-  - CI 스크립트도 새 `*_it` DB에 V1→V15를 적용했다.
-  - V1 데이터 복사본의 V11→V15 적용은 백엔드 브랜치 기록(`docs/v2/DATABASE_DESIGN.md#검증`)에서 확인됐다.
+  - 빈 `*_it` DB에 V1→V17을 적용한 뒤 Spring 테스트가 모두 통과했다. CI 스크립트도 새 `*_it` DB에 V1→V17을 적용한다.
+  - 운영과 같은 역할 분리 상태의 V11 DB에 `breakground_flyway`로 V12→V17을 적용했다(5절 리허설). V15 중복 데이터 사본의 V16 정리는 [독립 리뷰 후속 검증](INTEGRATION_REVIEW.md)에 있다.
 
 ## 7. 배포 순서
 
@@ -204,6 +248,7 @@ V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](
    - Google OAuth 클라이언트를 만든다.
    - 저장소 변수 `LIGHTSAIL_AUTO_DEPLOY`를 `false`로 둔다.
    - 현재 운영 상태를 기록한다: 활성 SHA, 프런트·백엔드 digest, Caddyfile, Compose, `.env` 키 목록(값 제외).
+     - `cat /var/lib/breakground-release/active.json`, `docker inspect --format '{{.Image}} {{.Config.Image}}'`로 실제 실행 이미지를 확인한다. 이 값이 롤백 대상이다.
 1. **병합과 이미지 준비**
    - main 병합 PR을 승인한다. 이때 위 Caddy·Compose 변경을 같은 PR에 넣는다.
    - 필수 CI(`Required CI`: Mock·실제 API·스캔)를 확인한다.
@@ -214,7 +259,8 @@ V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](
    - 체크아웃을 릴리스 SHA로 옮긴다.
    - `docker compose -f compose.production.yml up -d --no-deps backend`를 실행한다. 새 백엔드 digest를 쓰고 Flyway는 켠다.
    - 대상 Flyway 버전까지 적용된 로그와 `GET /api/rooms`(V1)를 확인한다.
-   - 이 시점의 운영 프런트는 아직 Mock 기반 V2라서 V2 API를 부르지 않는다. 화면은 그대로다.
+   - 이 시점의 운영 프런트는 이전 이미지(V1이나 Mock 기반 V2)라 V2 API를 부르지 않는다. 화면은 그대로다.
+   - 6절의 적용 완료 기준을 확인한다. 하나라도 맞지 않으면 롤백 계획의 4단계 행으로 간다.
 5. **Caddy 전환**
    - `docker compose exec gateway caddy validate --config /etc/caddy/Caddyfile`가 통과해야 한다.
    - 그다음 `caddy reload`를 한다. 컨테이너 재생성이 아니므로 인증서 볼륨이 유지된다.
@@ -227,15 +273,40 @@ V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](
 
 ## 롤백 계획
 
+**롤백 대상은 V1/Mock 이미지다.** 운영은 HTTP V2 백엔드를 실행한 적이 없다. 따라서 되돌아갈 HTTP V2 이미지가 없다.
+
+- **구형 HTTP V2 백엔드(`f583ba9`, 그리고 `9bee0d1` 이전의 모든 V2 백엔드)로 되돌리지 않는다.**
+  - 이 백엔드는 새 여행 행을 먼저 저장한 뒤 이전 활성 여행을 닫는다.
+  - 그래서 V16의 부분 유일 인덱스와 충돌한다.
+  - 격리 DB(V17)에서 활성 여행이 있는 게스트와 회원의 재추첨이 모두 `500`이었다(`duplicate key ... uq_travel_session_guest_open`). 새 게스트도 첫 추첨 뒤 두 번째 추첨부터 `500`이었다.
+  - `SPRING_FLYWAY_ENABLED=false`로 띄워도 결과가 같았다. Flyway를 켜도 기동은 된다. 적용된 미래 버전(V16·V17)은 검증에서 무시되기 때문이다. 그래서 기동 성공이 호환성을 뜻하지 않는다.
+- **Flyway를 끄는 것은 스키마 롤백이 아니다.** V12–V17은 그대로 남는다. V16·V17을 되돌리는 마이그레이션, 인덱스 삭제, 운영 데이터 삭제는 하지 않는다. 운영자 승인 없이 수동 SQL로 스키마를 바꾸지 않는다.
+- **V1 백엔드는 V17 스키마와 호환된다.** V1 백엔드는 V2 테이블을 쓰지 않는다. 복원 리허설에서 Flyway를 켠 채 기동했고, 방 조회와 V1 쓰기가 성공했다. 그래서 롤백할 때 `SPRING_FLYWAY_ENABLED=false`가 필요 없다. 넣어도 해가 없다.
+
+후보 이미지(GitHub `Release images`의 `release-manifest`, 2026-12-07 조회). 운영 활성 SHA는 저장소에서 확정할 수 없다. 0단계에서 `active.json`과 `docker inspect`로 확인한 값을 쓴다.
+
+| SHA | 배포 기록 | frontend | backend |
+| --- | --- | --- | --- |
+| `7d3ae32` | 마지막 자동 배포 성공(2026-11-29) | `sha256:1840ebc63e5f975edc30e3b09db2f2a088d71b643f936d1e1a866a0d1b44a2d8` | `sha256:85db5ba6a4091867e26c2de6730b5809cab6eb5cbe5ac987a5b5917445902b4d` |
+| `a903fe5` | 자동 배포 건너뜀(2026-12-02). 도메인 전환은 수동 절차 | `sha256:7a3267d5d1b59776cef2bd3a14d63dd6bac2befac13a0b004148404a01a07afa` | `sha256:41d4eb2fe4c58477f2445f9e7daf53ed196396636cb5df16e3019caa47453bed` |
+| `54ee152` | 자동 배포 건너뜀(2026-12-05) | `sha256:f06c50bf01fe1138b0b8d1148ccb0d69dab1ab09d2f24d1b916f4073c7941467` | `sha256:05cc77be66b3740e29665e726197e59d865db5a315f04c2cf150d55a404c48cb` |
+| `680b3e1` | 자동 배포 거부(2026-12-05, `deploy/Caddyfile` 변경) | `sha256:0c215da5a2f9dde726c25ab7d89526e22d38c901c5d080d1bb994bb907fe9f6d` | `sha256:1b5dbac46b458a142eb0585df4d91c5c09eaf7c5d00ccaf465b956e10479bbe4` |
+
+- 네 SHA의 백엔드 소스(`src`, 빌드 파일)는 모두 같다. 모두 V1 전용이고 마이그레이션은 V11까지다.
+- 프런트는 `7d3ae32`·`a903fe5`가 V1 화면이고, `54ee152`·`680b3e1`이 Mock 기반 V2 공항이다. 어느 쪽도 V2 API를 부르지 않는다.
+- 이미지 이름은 `ghcr.io/inryeolchoi/breakdown-<frontend|backend>@<digest>`다.
+
 | 실패 지점 | 조치 | 데이터 |
 | --- | --- | --- |
-| 6–7단계 프런트 | 이전 프런트 digest로 되돌린다. 이전 프런트는 Mock 기반이라 백엔드·Caddy와 무관하게 동작한다. | 영향 없음 |
+| 6–7단계 프런트 | 0단계에서 기록한 이전 프런트 digest로 되돌린다. 이전 프런트는 V2 API를 부르지 않으므로 백엔드·Caddy와 무관하게 동작한다. | 영향 없음 |
 | 5단계 Caddy | 이전 Caddyfile로 `caddy reload`. 새 프런트가 이미 올라갔다면 프런트도 함께 되돌린다. | 영향 없음 |
-| 4단계 백엔드 기동·마이그레이션 실패 | 이전 백엔드 digest를 `SPRING_FLYWAY_ENABLED=false`로 기동한다. V2의 테이블과 데이터는 보존한다. 이전 백엔드는 이 테이블을 쓰지 않는다. | 지우지 않는다 |
-| DB 손상 | 5절의 실제 복원. 사용자 승인이 필요하다. | 백업 이후 쓰기 손실 |
+| 4단계 백엔드 기동 실패, 적용 완료 기준 불충족 | 0단계에서 기록한 이전(V1) 백엔드 digest로 기동한다. Flyway 설정은 그대로 둔다. 실패 원인과 `flyway_schema_history`, 적용된 객체를 대조한다. 그다음 같은 릴리스로 재시도할지, 5절 복원을 할지 결정한다. | 지우지 않는다. V2 테이블은 남는다 |
+| 7단계 이후 V2 기능 결함 | 프런트, Caddy, 백엔드 순서로 V1/Mock 이미지와 이전 설정으로 되돌린다. 회원·여행·비눗방울 데이터는 DB에 남는다. 다음 V2 배포에서 다시 쓴다. | 지우지 않는다 |
+| DB 손상 | 5절의 실제 복원(역할 준비 → 복원 → 역할 스크립트). 사용자 승인이 필요하다. | 백업 이후 쓰기 손실 |
 
 - 롤백 뒤에는 실제 컨테이너 이미지 ID와 `active.json`을 대조한다. 그다음 새 배포를 다시 시작한다.
 - 마이그레이션에 실패하면 오류 로그와 Flyway 이력, 적용된 DB 객체를 대조한다. 실패 이력이나 부분 적용이 남았을 때 복구 방법을 결정한다.
+- 롤백 뒤 V2 HTTP 백엔드를 다시 올릴 때는 V17 이상을 아는 이미지(이 릴리스 또는 그 뒤)만 쓴다.
 
 ## 8. HTTPS 최종 검증 체크리스트
 
@@ -265,7 +336,7 @@ V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](
 | --- | --- | --- |
 | 타인 세션 존재 여부가 401/404로 드러남 | 비로그인 요청자가 **회원 세션 ID**를 조회하면 `401`, 없는 ID는 `404`다. 그래서 ID를 이미 아는 사람은 그 ID가 회원 세션인지 알 수 있다. 다른 회원·게스트·로그인 회원 사이에서는 모두 `404`라 드러나지 않는다. | 차단 아님. ID는 `UUID.randomUUID()`(122비트)라 추측할 수 없다. 드러나는 정보는 "회원 세션 여부" 1비트뿐이다. 이 `401`은 계약상 의도다. 로그인이 풀린 본인이 여행을 이어가는 데 필요하다. 404로 바꾸면 그 복구가 깨진다. 후속 과제: 세션을 만든 게스트 쿠키를 회원 세션에도 기록하고, 그 쿠키가 있을 때만 `401`을 주는 방식을 검토한다(계약 변경). |
 | 자기 세션의 인증 만료 복구 | `401`이면 키를 유지하고 로그인을 안내한다. 재로그인하면 복구된다. | 실제 API E2E(개발 로그인)로 통과 |
-| 여행 중 로그아웃 | 서버가 회원 세션 조회·종료를 `401`, 회원 여행지 비눗방울을 `403`으로 막는다. 장면은 그대로 남는다(공개 정적 에셋). 공항 복귀 시 종료가 `401`로 실패해도 키를 지우고 공항으로 간다. 남은 세션은 12시간 뒤 만료된다. | 차단 아님. 후속: 로그아웃 시 회원 전용 여행지면 공항으로 안내 |
+| 여행 중 로그아웃 | 서버가 회원 세션 조회·종료를 `401`, 회원 여행지 비눗방울을 `403`으로 막는다. 남은 세션은 12시간 뒤 만료된다. | 2차 리뷰 뒤 브라우저는 로그아웃·탈퇴 즉시 진행 중인 추첨·항공권·여행 장면을 닫는다. [독립 리뷰 후속 검증](INTEGRATION_REVIEW.md#2차-독립-리뷰-후속-2026-12-07) |
 | 개발 로그인 운영 비활성화 | 서버 기본값은 off이고, 꺼져 있으면 `404`다. HTTPS 공개 주소에서 켜면 기동이 실패한다. 프런트 운영 번들에는 코드가 없다. Caddy 변경안에도 경로가 없다. | 4중 차단. **`BREAKDOZE_PUBLIC_URL` 설정이 전제다**(빠지면 HTTPS 가드가 동작하지 않는다 → Compose `:?`로 강제) |
 | 운영 빌드의 Mock 전환 | 빌드 시점 상수다. 런타임 전환이나 대체 경로가 없다. 릴리스 Dockerfile에 `ARG`가 없고 `.env*`는 제외된다. `?previewTrip`은 `NODE_ENV=development`에서만 동작한다. | 차단 아님 |
 | CSRF·세션 소유권·권한 우회·중복 추첨 | 백엔드 `V2SecurityTest`·`TravelApiTest`·`BubbleApiTest`(동시 12회 roll → 1행)가 통과했다. 실제 API E2E에서 중복 클릭은 요청 1건, 응답 유실 시 같은 키로 재전송하면 같은 세션이 왔다. 남의 세션은 `404`, 회원 비눗방울은 `403`이었다. | 통과 |

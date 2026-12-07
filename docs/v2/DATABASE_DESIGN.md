@@ -1,6 +1,6 @@
 # V2 PostgreSQL 스키마
 
-2026-12-06 구현 기준. Flyway `V12`–`V15`가 같은 PostgreSQL 17과 Flyway 이력에 V2 테이블을 추가한다. V1 `room`·`anonymous_user`·`message`·`report`와 FK를 공유하지 않으므로 V1 앱은 같은 DB에서 그대로 동작한다. V1–V11 파일은 수정하지 않았다. API 동작은 [API 계약](API_CONTRACT.md)을 따른다. [마이그레이션 SQL](../../src/main/resources/db/migration)
+2026-12-06 구현 기준. Flyway `V12`–`V15`가 같은 PostgreSQL 17과 Flyway 이력에 V2 테이블을 추가한다. 통합 리뷰 뒤 `V16`(주체당 활성 여행 하나)과 `V17`(회원 발권 브라우저 해시)이 `travel_session`을 바꾼다. [마이그레이션 표](RELEASE_READINESS.md#6-flyway-적용과-db-권한) V1 `room`·`anonymous_user`·`message`·`report`와 FK를 공유하지 않으므로 V1 앱은 같은 DB에서 그대로 동작한다. V1–V11 파일은 수정하지 않았다. API 동작은 [API 계약](API_CONTRACT.md)을 따른다. [마이그레이션 SQL](../../src/main/resources/db/migration)
 
 ## 관계
 
