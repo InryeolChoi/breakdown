@@ -1,8 +1,29 @@
 # V2 출시 준비: 운영 배포 절차
 
-`v2/integration`(프런트 `e412ed5`와 백엔드 `f583ba9`의 통합, 그 뒤 리뷰 수정 포함)을 운영에 올리기 위한 절차다. **이 문서는 운영 환경을 바꾸지 않는다.** 아래 Caddy·Compose 변경안은 저장소 파일에 아직 적용하지 않았다. 적용은 main 병합과 함께 사용자가 승인한 뒤 한다. 비밀값은 이 문서와 Git에 넣지 않는다.
+`v2/integration`(프런트 `e412ed5`와 백엔드 `f583ba9`의 통합, 그 뒤 리뷰 수정 포함)을 운영에 올리기 위한 절차다. **이 문서는 운영 환경을 바꾸지 않는다.** 아래 Caddy·Compose 설정은 2026-12-07에 저장소의 `deploy/Caddyfile`과 `compose.production.yml`에 반영했다. 운영 적용은 main 병합 뒤 사용자가 승인한 수동 절차로만 한다. 비밀값은 이 문서와 Git에 넣지 않는다. 실행 순서는 [출시 체크리스트](RELEASE_CHECKLIST.md)를 따른다.
 
 관련 문서: [API 계약 9절](API_CONTRACT.md#9-배포-연동-운영-적용-전-필요-이번-작업-범위-밖) · [백엔드 인수인계](BACKEND_HANDOFF.md) · [인프라 계획](INFRA_PLAN.md#첫-수동-전환과-롤백) · [베타 배포 운영](../beta-release.md)
+
+## 운영 현황 (2026-12-07, 외부에서 확인한 것)
+
+운영 서버에는 접속하지 않았다. AWS 운영자 세션이 만료됐기 때문이다. 로컬의 Actions 배포 키는 고정 명령 전용이라 쓰지 않았다. 아래는 공개 HTTPS 응답과 GHCR 이미지만으로 확인한 사실이다. 서버 내부 상태는 `scripts/inspect-production.sh`로 확정한다(체크리스트 0단계).
+
+- `https://breakdoze.com/`은 `302 /minimal`이다. `/api/rooms`는 `200`, `/api/auth/me`·`/api/destinations`는 `404`다. Caddy는 V1 허용 목록과 루트 리다이렉트가 있는 `a903fe5` 이전 형태다.
+- 운영 `/minimal` HTML이 참조하는 정적 파일 9개는 모두 `a903fe5` 프런트 이미지(`sha256:7a3267d5…`)에만 있다. 다른 후보의 일치 수는 `7d3ae32` 8/9, `54ee152` 6/9, `680b3e1` 6/9였다. 운영 프런트는 `a903fe5`로 판단한다.
+- 백엔드는 외부에서 식별할 수 없다. 후보는 모두 소스가 같은 V1 백엔드다. `a903fe5`가 가장 유력하지만 `active.json`과 `docker inspect`로 확정해야 한다.
+- TLS 인증서는 Let's Encrypt(YE2)이고 2027-03-02까지 유효하다. CSP `frame-ancestors 'none'`과 `X-Frame-Options: DENY`가 있다.
+- Lightsail 인스턴스 상태, PostgreSQL 버전·크기·Flyway 버전, 디스크 여유, 백업 파일, `.env` 변수 이름은 미확인이다.
+
+## 회원 전용 정적 콘텐츠 정책 (무료 베타)
+
+- **허용하는 위험.** 회원 전용 여행지의 장면 JavaScript 청크, 3D 모델, 텍스처, 소리 파일은 공개 정적 파일이다. 주소를 아는 사람은 로그인 없이 내려받을 수 있다. 무료 베타 동안 이를 허용한다. 별도 인증 프록시나 서명 URL은 만들지 않는다.
+- **유지하는 보호.** 정상 이용 경로의 회원 전용 여행지 입장은 서버가 막는다. 추첨은 비회원에게 회원 여행지를 주지 않는다. 세션 조회는 `DESTINATION_FORBIDDEN`·`404`를 낸다. 회원 여행지의 비눗방울은 `403`이다. 회원 여행 세션, 비눗방울 작성·조회·신고, 회원 정보, 탈퇴는 모두 서버의 인증·인가를 거친다.
+- **공개 청크 점검(후보 이미지, 2026-12-07).** `.next/static`과 `public` 59개 파일(18MB)을 검사했다.
+  - 개인키, OAuth client secret, AWS·GitHub 토큰, DB 비밀번호, `BREAKDOZE_OAUTH_*`·`BREAKGROUND_*PASSWORD` 패턴은 없었다. 소스 맵도 없었다.
+  - 이메일 형식 문자열은 `public/images/cafe-spatial.png`의 C2PA 콘텐츠 자격 증명 인증기관 주소 하나였다. 개인정보가 아니다.
+  - 운영 번들에 `auth/dev-login` 호출 코드는 없다. 개발 로그인 입력 화면의 문자열은 남아 있지만 표시되지 않는다.
+  - 브라우저 Mock 모듈은 번들에 포함되지만 API 선택값이 빌드 때 `http`로 정해져 쓰이지 않는다. Mock은 브라우저 안의 시뮬레이션일 뿐이라 서버 권한이 없다.
+- 유료화하거나 회원 전용 콘텐츠 자체가 가치가 되면 보호 파일 제공을 다시 검토한다. [3D 파일 제공 계획](INFRA_PLAN.md#3d-파일-제공)
 
 ## 왜 지금 main에 그대로 올리면 안 되나
 
@@ -43,7 +64,7 @@
 - 로컬에서 운영 jar를 `BREAKDOZE_PUBLIC_URL=https://breakdoze.com`과 임의의 Google 값만으로 띄워 확인했다.
   - `loginProviders`는 `["google"]`이었다.
   - Google 인가 리다이렉트는 `redirect_uri=https://breakdoze.com/api/login/oauth2/code/google`, `code_challenge_method=S256`이었다.
-- **주의:** Apple을 설정하지 않은 상태에서 `/oauth2/authorization/apple`을 직접 열면 백엔드가 `500`을 낸다. 화면에서는 이 경로로 가지 않는다. 1단계에서는 아래 Caddy 변경안의 Google 전용 정규식으로 게이트웨이에서 404 처리한다.
+- **주의:** Apple을 설정하지 않은 상태에서 `/oauth2/authorization/apple`을 직접 열면 백엔드가 `500`을 낸다. 화면에서는 이 경로로 가지 않는다. 1단계에서는 아래 Caddy 설정의 `BREAKDOZE_OAUTH_PROVIDERS`(기본 `google`)으로 게이트웨이에서 404 처리한다.
 - **Apple을 나중에 켤 때:**
   1. `.env`에 Apple 변수 네 개를 넣는다.
   2. Caddy 정규식의 `google`을 `(google|apple)`로 바꾸고, `POST login/oauth2/code/apple`을 추가한다.
@@ -68,9 +89,9 @@
 
 `.env`는 운영자만 읽을 수 있게 둔다(`chmod 600`). 백업과 로그에 비밀값이 남지 않는지 확인한다.
 
-## 3. 운영 Compose 변경안
+## 3. 운영 Compose 설정(반영됨)
 
-`compose.production.yml`의 `backend.environment`에 추가한다. 공개 URL은 `:?`로 필수로 만든다. 빠뜨리면 Compose가 기동 전에 멈춘다.
+`compose.production.yml`의 `backend.environment`에 반영했다. 공개 URL은 `:?`로 필수로 만든다. 빠뜨리면 Compose가 기동 전에 멈춘다.
 
 ```yaml
       SPRING_FLYWAY_PASSWORD: ${BREAKGROUND_FLYWAY_DB_PASSWORD:-${BREAKGROUND_DB_PASSWORD}}
@@ -85,54 +106,54 @@
       BREAKDOZE_OAUTH_APPLE_PRIVATE_KEY: ${BREAKDOZE_OAUTH_APPLE_PRIVATE_KEY:-}
 ```
 
-이 변경안을 사본에 적용해 `docker compose config`로 확인했다.
+같은 파일에 백엔드 헬스체크(`/actuator/health`, V1 롤백 이미지는 `/rooms`로 대체)와 gateway의 `BREAKDOZE_OAUTH_PROVIDERS`(기본 `google`)도 넣었다. `docker compose config`로 확인했다.
 
 - 공개 URL이 없으면 거부된다.
 - Google 값만 주면 Apple 값은 빈 문자열로 전달된다.
 
 로그인 세션은 단일 인스턴스 메모리 세션이다(`server.servlet.session`). 컨테이너를 교체하면 회원은 다시 로그인해야 한다.
 
-## 4. Caddy 허용 경로·메서드 변경안
+## 4. Caddy 허용 경로·메서드(반영됨)
 
-`handle_path /api/*`가 `/api`를 떼어 낸 뒤의 경로로 판단한다. V1 규칙은 그대로 두고, V2는 경로와 메서드를 함께 제한한다. `auth/dev-login`은 넣지 않는다.
+`deploy/Caddyfile`의 발췌다. `handle_path /api/*`가 `/api`를 떼어 낸 뒤의 경로로 판단한다. V1 규칙은 그대로 두고, V2는 경로와 메서드를 함께 제한한다. `auth/dev-login`은 넣지 않는다.
 
 ```caddyfile
-	handle_path /api/* {
-		request_body {
-			max_size 16KB
-		}
-		# V1 chat: unchanged.
-		@v1 path_regexp v1 ^/(anonymoususer|rooms|rooms/[0-9]+/(messages|reports))$
-		# V2 (API contract section 9). auth/dev-login is deliberately absent.
-		# Phase 1 (Google only). Phase 2: google → (google|apple) and add POST login/oauth2/code/apple.
-		@v2_read {
-			method GET
-			path_regexp v2_read ^/(auth/me|destinations|destinations/[a-z0-9-]+|destinations/[a-z0-9-]+/bubbles|travel/sessions/[0-9a-fA-F-]{36}|oauth2/authorization/google|login/oauth2/code/google)$
-		}
-		@v2_write {
-			method POST
-			path_regexp v2_write ^/(auth/logout|travel/roll|travel/sessions/[0-9a-fA-F-]{36}/end|destinations/[a-z0-9-]+/bubbles|bubbles/[0-9a-fA-F-]{36}/reports)$
-		}
-		@v2_account {
-			method PATCH DELETE
-			path /auth/me
-		}
-		handle @v1 {
-			reverse_proxy backend:8080
-		}
-		handle @v2_read {
-			reverse_proxy backend:8080
-		}
-		handle @v2_write {
-			reverse_proxy backend:8080
-		}
-		handle @v2_account {
-			reverse_proxy backend:8080
-		}
-		handle {
-			respond 404
-		}
+handle_path /api/* {
+	request_body {
+		max_size 16KB
 	}
+	# V1 chat, unchanged.
+	@v1 path_regexp v1 ^/(anonymoususer|rooms|rooms/[0-9]+/(messages|reports))$
+	# Social login only for the providers the backend is configured with: "google", or "google|apple".
+	@v2_read {
+		method GET
+		path_regexp v2_read ^/(auth/me|destinations|destinations/[a-z0-9-]+|destinations/[a-z0-9-]+/bubbles|travel/sessions/[0-9a-fA-F-]{36}|oauth2/authorization/({$BREAKDOZE_OAUTH_PROVIDERS:google})|login/oauth2/code/({$BREAKDOZE_OAUTH_PROVIDERS:google}))$
+	}
+	# Apple returns with a form POST (response_mode=form_post).
+	@v2_write {
+		method POST
+		path_regexp v2_write ^/(auth/logout|travel/roll|travel/sessions/[0-9a-fA-F-]{36}/end|destinations/[a-z0-9-]+/bubbles|bubbles/[0-9a-fA-F-]{36}/reports|login/oauth2/code/apple)$
+	}
+	@v2_account {
+		method PATCH DELETE
+		path /auth/me
+	}
+	handle @v1 {
+		reverse_proxy backend:8080
+	}
+	handle @v2_read {
+		reverse_proxy backend:8080
+	}
+	handle @v2_write {
+		reverse_proxy backend:8080
+	}
+	handle @v2_account {
+		reverse_proxy backend:8080
+	}
+	handle {
+		respond 404
+	}
+}
 ```
 
 - slug 정규식은 DB 제약 `^[a-z0-9]+(-[a-z0-9]+)*$`에 맞췄다. 세션 ID와 비눗방울 ID는 UUID다.
@@ -145,6 +166,8 @@
 - 기존 V1 규칙은 메서드를 제한하지 않는다. 이번에는 바꾸지 않는다.
 
 ## 5. DB 백업과 복원
+
+이 절은 백업 형식, 역할 분리와 복원 리허설을 설명한다. **운영 장애 복구 절차**(쓰기 중지 → 백업 검증 → 새 DB에 복원 → 권한 검증 → 앱 DB 전환 → HTTPS 검증 → 원본 보존)는 [체크리스트의 장애 복구](RELEASE_CHECKLIST.md#장애-복구백업에서-db-되살리기)에 있다. 아래 명령은 `breakground_restore`를 만들 뿐, 백엔드는 계속 `breakground`에 접속한다. 앱을 복원본으로 옮기려면 체크리스트의 5단계(이름 바꾸기)를 따라야 한다.
 
 [베타 배포 운영](../beta-release.md)의 백업 조건(24시간 이내 custom-format, `pg_restore --list` 통과)을 따른다. 이번 릴리스는 스키마가 바뀌므로 **적용 직전에** 새로 백업한다.
 
@@ -223,18 +246,12 @@ V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](
 - V12–V15는 새 객체만 추가한다. V16·V17은 V2 테이블인 `travel_session`의 행과 인덱스를 바꾼다. 하지만 **V1 테이블을 바꾸거나 지우는 문장은 없다.** 그래서 V1 백엔드는 V17 스키마에서도 그대로 동작한다(5절 리허설). 구형 HTTP V2 백엔드는 V16 이후 동작하지 않는다(롤백 계획).
 - V16의 `UPDATE`가 닫은 중복 활성 여행은 되돌리지 않는다. 사용자는 이미 새 여행으로 대체된 상태였다.
 - 적용은 새 백엔드 컨테이너가 기동할 때 Flyway가 한다(`SPRING_FLYWAY_USER`, 소유자 계정). 별도 수동 SQL은 없다.
-- **적용 완료 기준.** 다음이 모두 맞아야 다음 단계로 간다.
-  - 백엔드 로그에 `Successfully applied 6 migrations ... now at version v17`이 있다. 재기동이면 `Schema "public" is up to date`다.
-  - `select version, success from flyway_schema_history where version::int >= 12 order by installed_rank`가 `12`부터 `17`까지 모두 `t`다. 최대 버전은 `17`이다.
-  - `select indexname from pg_indexes where tablename = 'travel_session' and indexname like 'uq_travel_session_%_open'`이 두 행이다.
-  - `select 1 from information_schema.columns where table_name = 'travel_session' and column_name = 'member_browser_hash'`이 한 행이다.
-  - 다음 쿼리가 모두 true다. `\dp destination`으로 권한 표를 봐도 된다.
-
-    ```sql
-    select has_table_privilege('breakground_app','travel_session','INSERT'),
-           has_table_privilege('breakground_app','bubble_report','DELETE'),
-           has_sequence_privilege('breakground_app','member_id_seq','USAGE');
-    ```
+- **적용 완료 기준.** [체크리스트 3단계](RELEASE_CHECKLIST.md#3-백엔드와-flyway)의 표가 모두 기대값이어야 다음 단계로 간다. 요약하면 다음과 같다.
+  - 로그 `Successfully applied 6 migrations ... now at version v17`(재기동이면 `Schema "public" is up to date`). V12–V17이 모두 성공이고 실패 행이 없다.
+  - V16의 `uq_travel_session_member_open`·`uq_travel_session_guest_open`이 유일(`indisunique`)하고 유효(`indisvalid`)하며, 조건이 각각 `ended_at IS NULL AND member_id IS NOT NULL`, `ended_at IS NULL AND guest_hash IS NOT NULL`이다.
+  - V17이 V13의 `ix_travel_session_member_open`·`ix_travel_session_guest_open`을 지웠다. `member_browser_hash varchar(64)` 컬럼과 검증된 CHECK `ck_travel_session_member_browser_hash`가 있다.
+  - `breakground_app`은 V2 테이블을 읽고 쓰지만, 카탈로그 변경, `bubble_report` UPDATE, `travel_session` TRUNCATE, Flyway 이력 쓰기, 스키마 CREATE는 못 한다. `CREATE TABLE`은 `permission denied for schema public`이다.
+  - 이 확인은 `scripts/rehearse-v2-cutover.sh`가 같은 쿼리로 실행한다(2026-12-07 통과).
 
 - 로컬 검증(통합 브랜치):
   - 빈 `*_it` DB에 V1→V17을 적용한 뒤 Spring 테스트가 모두 통과했다. CI 스크립트도 새 `*_it` DB에 V1→V17을 적용한다.
@@ -262,13 +279,14 @@ V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](
    - 이 시점의 운영 프런트는 이전 이미지(V1이나 Mock 기반 V2)라 V2 API를 부르지 않는다. 화면은 그대로다.
    - 6절의 적용 완료 기준을 확인한다. 하나라도 맞지 않으면 롤백 계획의 4단계 행으로 간다.
 5. **Caddy 전환**
-   - `docker compose exec gateway caddy validate --config /etc/caddy/Caddyfile`가 통과해야 한다.
-   - 그다음 `caddy reload`를 한다. 컨테이너 재생성이 아니므로 인증서 볼륨이 유지된다.
+   - `caddy reload`만으로는 바뀌지 않는다. Caddyfile은 파일 하나를 바인드 마운트한다. `git checkout`이 파일을 새 inode로 바꾸면 실행 중인 gateway는 이전 파일을 계속 읽는다(리허설에서 해시로 확인).
+   - 운영 Compose 인자로 새 컨테이너에서 검증한 뒤(`run --rm --no-deps -T gateway caddy validate ...`) gateway를 다시 만든다(`up -d --no-deps --force-recreate gateway`). 인증서는 `caddy_data` 볼륨에 있어 유지된다.
+   - 호스트 파일과 컨테이너 안 `/etc/caddy/Caddyfile`의 해시가 같아야 한다. 정확한 명령은 [체크리스트 4단계](RELEASE_CHECKLIST.md#4-caddy-전환)다.
    - `curl https://breakdoze.com/api/auth/me`가 `200`이어야 한다. `POST /api/auth/dev-login`은 `404`여야 한다.
 6. **프런트 교체**: `up -d --no-deps frontend`를 실행한다. 새 프런트 digest를 쓴다.
 7. **검증**
    - 8절의 HTTPS 체크리스트를 통과한다.
-   - 통과한 뒤에만 활성 릴리스 기록(`active.json`)을 새 SHA로 갱신한다.
+   - 통과한 뒤에만 활성 릴리스 기록(`active.json`)을 새 SHA와 이미지로 원자적으로(임시 파일, fsync, rename) 갱신한다.
    - 자동 배포는 다음 릴리스부터 다시 켠다.
 
 ## 롤백 계획
@@ -299,12 +317,13 @@ V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](
 | 실패 지점 | 조치 | 데이터 |
 | --- | --- | --- |
 | 6–7단계 프런트 | 0단계에서 기록한 이전 프런트 digest로 되돌린다. 이전 프런트는 V2 API를 부르지 않으므로 백엔드·Caddy와 무관하게 동작한다. | 영향 없음 |
-| 5단계 Caddy | 이전 Caddyfile로 `caddy reload`. 새 프런트가 이미 올라갔다면 프런트도 함께 되돌린다. | 영향 없음 |
+| 5단계 Caddy | 이전 SHA로 체크아웃하고 gateway를 다시 만든다(`reload`만으로는 이전 파일을 읽지 않는다). 새 프런트가 이미 올라갔다면 프런트도 함께 되돌린다. | 영향 없음 |
 | 4단계 백엔드 기동 실패, 적용 완료 기준 불충족 | 0단계에서 기록한 이전(V1) 백엔드 digest로 기동한다. Flyway 설정은 그대로 둔다. 실패 원인과 `flyway_schema_history`, 적용된 객체를 대조한다. 그다음 같은 릴리스로 재시도할지, 5절 복원을 할지 결정한다. | 지우지 않는다. V2 테이블은 남는다 |
 | 7단계 이후 V2 기능 결함 | 프런트, Caddy, 백엔드 순서로 V1/Mock 이미지와 이전 설정으로 되돌린다. 회원·여행·비눗방울 데이터는 DB에 남는다. 다음 V2 배포에서 다시 쓴다. | 지우지 않는다 |
-| DB 손상 | 5절의 실제 복원(역할 준비 → 복원 → 역할 스크립트). 사용자 승인이 필요하다. | 백업 이후 쓰기 손실 |
+| DB 손상 | [체크리스트의 장애 복구](RELEASE_CHECKLIST.md#장애-복구백업에서-db-되살리기)(쓰기 중지 → 복원 → 권한 검증 → 이름 바꿔 전환 → HTTPS). 사용자 승인이 필요하다. | 백업 이후 쓰기 손실. 원본은 이름을 바꿔 보존 |
 
-- 롤백 뒤에는 실제 컨테이너 이미지 ID와 `active.json`을 대조한다. 그다음 새 배포를 다시 시작한다.
+- 롤백이 HTTPS 확인을 통과하면 `active.json`을 이전 SHA와 이전 이미지 참조로 원자적으로 되돌린다. 그다음 실행 중인 이미지 ID와 기록을 대조한다. 기록이 다르면 자동 배포가 "Running images differ"로 멈춘다. 리허설에서 이 순서를 확인했다.
+- 운영 롤백 대상의 프런트는 외부 확인으로 `a903fe5`(`sha256:7a3267d5…`)다. 운영 HTML이 참조하는 정적 파일 9개가 모두 이 이미지와 같았다. 백엔드는 밖에서 구별할 수 없어 0단계의 `active.json`과 `docker inspect`로 확정한다.
 - 마이그레이션에 실패하면 오류 로그와 Flyway 이력, 적용된 DB 객체를 대조한다. 실패 이력이나 부분 적용이 남았을 때 복구 방법을 결정한다.
 - 롤백 뒤 V2 HTTP 백엔드를 다시 올릴 때는 V17 이상을 아는 이미지(이 릴리스 또는 그 뒤)만 쓴다.
 
@@ -337,7 +356,7 @@ V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](
 | 타인 세션 존재 여부가 401/404로 드러남 | 비로그인 요청자가 **회원 세션 ID**를 조회하면 `401`, 없는 ID는 `404`다. 그래서 ID를 이미 아는 사람은 그 ID가 회원 세션인지 알 수 있다. 다른 회원·게스트·로그인 회원 사이에서는 모두 `404`라 드러나지 않는다. | 차단 아님. ID는 `UUID.randomUUID()`(122비트)라 추측할 수 없다. 드러나는 정보는 "회원 세션 여부" 1비트뿐이다. 이 `401`은 계약상 의도다. 로그인이 풀린 본인이 여행을 이어가는 데 필요하다. 404로 바꾸면 그 복구가 깨진다. 후속 과제: 세션을 만든 게스트 쿠키를 회원 세션에도 기록하고, 그 쿠키가 있을 때만 `401`을 주는 방식을 검토한다(계약 변경). |
 | 자기 세션의 인증 만료 복구 | `401`이면 키를 유지하고 로그인을 안내한다. 재로그인하면 복구된다. | 실제 API E2E(개발 로그인)로 통과 |
 | 여행 중 로그아웃 | 서버가 회원 세션 조회·종료를 `401`, 회원 여행지 비눗방울을 `403`으로 막는다. 남은 세션은 12시간 뒤 만료된다. | 2차 리뷰 뒤 브라우저는 로그아웃·탈퇴 즉시 진행 중인 추첨·항공권·여행 장면을 닫는다. [독립 리뷰 후속 검증](INTEGRATION_REVIEW.md#2차-독립-리뷰-후속-2026-12-07) |
-| 개발 로그인 운영 비활성화 | 서버 기본값은 off이고, 꺼져 있으면 `404`다. HTTPS 공개 주소에서 켜면 기동이 실패한다. 프런트 운영 번들에는 코드가 없다. Caddy 변경안에도 경로가 없다. | 4중 차단. **`BREAKDOZE_PUBLIC_URL` 설정이 전제다**(빠지면 HTTPS 가드가 동작하지 않는다 → Compose `:?`로 강제) |
+| 개발 로그인 운영 비활성화 | 서버 기본값은 off이고, 꺼져 있으면 `404`다. HTTPS 공개 주소에서 켜면 기동이 실패한다. 프런트 운영 번들에는 코드가 없다. Caddy 설정에도 경로가 없다. | 4중 차단. **`BREAKDOZE_PUBLIC_URL` 설정이 전제다**(빠지면 HTTPS 가드가 동작하지 않는다 → Compose `:?`로 강제) |
 | 운영 빌드의 Mock 전환 | 빌드 시점 상수다. 런타임 전환이나 대체 경로가 없다. 릴리스 Dockerfile에 `ARG`가 없고 `.env*`는 제외된다. `?previewTrip`은 `NODE_ENV=development`에서만 동작한다. | 차단 아님 |
 | CSRF·세션 소유권·권한 우회·중복 추첨 | 백엔드 `V2SecurityTest`·`TravelApiTest`·`BubbleApiTest`(동시 12회 roll → 1행)가 통과했다. 실제 API E2E에서 중복 클릭은 요청 1건, 응답 유실 시 같은 키로 재전송하면 같은 세션이 왔다. 남의 세션은 `404`, 회원 비눗방울은 `403`이었다. | 통과 |
 | 미설정 Apple 인가 경로 | `/oauth2/authorization/apple`이 `500`이다. | 차단 아님. 1단계 Caddy에서 404. 후속: 백엔드에서 404로 정리 |

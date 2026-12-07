@@ -286,7 +286,10 @@ v1_checks "V2"
 
 if [[ "${CUTOVER_BROWSER:-}" == 1 ]]; then
   step "Guest browser scenarios over HTTPS (frontend/e2e/live-v2.spec.ts, production build)"
-  # The catalog-changing scenarios need a *_it database and are left to scripts/ci-live.sh.
+  # Left to scripts/ci-live.sh: the catalog-changing scenarios need a *_it database, and three need
+  # what this production-configured stack refuses on purpose. Two make their member fixture through
+  # the development login (404 here, checked above), and the first expects no login provider (Google
+  # is configured here; the provider list is checked above).
   cat > "$scratch/playwright.config.ts" <<TS
 import base from '$root/frontend/playwright.config';
 export default {...base, testDir: '$root/frontend/e2e', outputDir: '$scratch/test-results',
@@ -294,7 +297,7 @@ export default {...base, testDir: '$root/frontend/e2e', outputDir: '$scratch/tes
 TS
   (cd "$root/frontend" && COMPARE_URL="$origin" LIVE_V2=production npx playwright test \
     --config "$scratch/playwright.config.ts" live-v2.spec.ts --grep 'production build' \
-    --grep-invert 'DESTINATION_(FORBIDDEN|UNAVAILABLE)|회원 전용으로 바뀐' --reporter=line)
+    --grep-invert 'DESTINATION_(FORBIDDEN|UNAVAILABLE)|회원 전용으로 바뀌|개발 로그인은 없다|남의 세션은 없는|작성하려 하면 로그인을' --reporter=line)
 fi
 
 step "Backend restart: login sessions are in memory, trips are in the database"
