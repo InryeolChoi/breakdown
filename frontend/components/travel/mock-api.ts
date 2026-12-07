@@ -107,7 +107,9 @@ export const mockApi: TravelApi = {
     return destinations.map(item => ({
       slug: item.slug, name: item.name, code: item.code, sceneKey: item.sceneKey,
       type: item.slug === 'stay-home' ? 'STAY_HOME' as const : 'TRAVEL' as const,
-      diceFace: diceFace(item.slug), accessible: accessible(item.slug, member),
+      diceFace: diceFace(item.slug),
+      accessLevel: item.slug === travelPolicy.freeDestination || item.slug === 'stay-home' ? 'PUBLIC' as const : 'MEMBER' as const,
+      accessible: accessible(item.slug, member),
     }));
   },
   /** `testOutcome` is a development preview only: 'beach' is Quy Nhon, 'home' the cancelled flight, a slug that place. */

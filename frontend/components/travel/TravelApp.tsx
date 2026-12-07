@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import {useCallback, useEffect, useRef, useState, type FormEvent} from 'react';
-import {destinations, diceFace, playableDestination, travelPolicy, type Destination, type SceneKey, type Slug} from './catalog';
+import {destinations, diceFace, playableDestination, type Destination, type SceneKey, type Slug} from './catalog';
 import {arrivals} from './arrivals';
 import {apiError, codePoints, travelApi, unstableConnection, type CatalogItem, type Member, type TravelSession} from './api';
 import {startAmbience} from './ambience';
@@ -27,7 +27,8 @@ const providerLabels: Record<string, string> = {google: 'Google로 계속하기'
 // Until the server answers, the board shows the local catalog with nothing open.
 const localCatalog: CatalogItem[] = destinations.map(place => ({
   slug: place.slug, name: place.name, code: place.code, sceneKey: place.sceneKey,
-  type: place.slug === 'stay-home' ? 'STAY_HOME' : 'TRAVEL', diceFace: diceFace(place.slug), accessible: false,
+  type: place.slug === 'stay-home' ? 'STAY_HOME' : 'TRAVEL', diceFace: diceFace(place.slug),
+  accessLevel: place.slug === 'stay-home' ? 'PUBLIC' : 'MEMBER', accessible: false,
 }));
 
 type Stage = 'airport' | 'rolling' | 'ticket' | 'flight' | 'arrived';
@@ -86,6 +87,10 @@ export default function TravelApp() {
   // The Idempotency-Key of a roll whose answer never arrived; the next press asks for the same draw.
   const pendingRoll = useRef<PendingRoll | undefined>(undefined);
   const accountGeneration = useRef(0);
+  // The screen as last rendered. Logout and withdrawal finish after an await, when the values their
+  // handler closed over may be stale: a roll can have started or answered in the meantime.
+  const view = useRef({stage, trip});
+  view.current = {stage, trip};
   const audio = useRef<ReturnType<typeof startAmbience> | undefined>(undefined);
   const scene: SceneKey = stage === 'arrived' ? trip?.outcome === 'STAY_HOME' ? 'stay-home' : trip?.destination.sceneKey ?? 'quy-nhon' : 'airport';
   // Every place with an explorable world (all but the airport and the cancelled-flight room) shares
@@ -242,12 +247,21 @@ export default function TravelApp() {
   /** After any change of who is signed in: the catalog's access and the roll's owner change with it. */
   async function refreshAccount() {
     const generation = accountGeneration.current;
-    const me = await travelApi.me();
-    if (generation !== accountGeneration.current) return;
-    setMember(me.member);
-    setProviders(me.loginProviders);
-    const places = await travelApi.destinations();
-    if (generation === accountGeneration.current) setCatalog(places);
+    const current = () => generation === accountGeneration.current;
+    let failure: unknown;
+    try {
+      const me = await travelApi.me();
+      if (!current()) return;
+      setMember(me.member);
+      setProviders(me.loginProviders);
+    } catch (error) { failure = error; }
+    // Asked even when the account check fails: which places are open must come from the server's
+    // current catalog, not from the view the previous account had.
+    try {
+      const places = await travelApi.destinations();
+      if (current()) setCatalog(places);
+    } catch (error) { failure ??= error; }
+    if (failure) throw failure;
   }
   function closeNotice() {
     setNotice('');
@@ -354,6 +368,12 @@ export default function TravelApp() {
     setLeaving(false);
   }
 
+  /**
+   * After a logout or withdrawal succeeds, before the account check. Answers to requests made for the
+   * old account are dropped (`accountGeneration`), and whatever it drew or opened closes at once: a
+   * roll in progress, a ticket, or a trip. The trip belongs to that account, so the guest can neither
+   * continue nor end it, whichever place it is.
+   */
   function clearMemberView() {
     accountGeneration.current++;
     savePendingRoll(undefined);
@@ -361,10 +381,10 @@ export default function TravelApp() {
     setWithdrawTarget(undefined);
     setAccount(undefined);
     setSettings(false);
-    setCatalog(places => places.map(place => ({
-      ...place, accessible: place.accessible && travelPolicy.available.some(slug => slug === place.slug),
-    })));
-    if ((trip && !travelPolicy.available.includes(trip.destination.slug)) || stage === 'rolling') {
+    // Until the guest catalog arrives, open only what the server last called public.
+    setCatalog(places => places.map(place => ({...place, accessible: place.accessible && place.accessLevel === 'PUBLIC'})));
+    const {stage: shown, trip: drawn} = view.current;
+    if (shown !== 'airport' || drawn) {
       clearTripKey();
       resetTrip();
     }
@@ -542,8 +562,10 @@ export default function TravelApp() {
       {account === 'profile' && member ? <div className="travel-form"><p>{member.nickname} 님, 여행 중이에요.</p>
         <button className="travel-control" onClick={() => setAccount('nickname')}>닉네임 바꾸기</button>
         <button className="travel-primary" onClick={async () => {
-          try { await travelApi.logout(); clearMemberView(); await refreshAccount(); }
-          catch (error) { setNotice(apiError(error).message); }
+          try { await travelApi.logout(); }
+          catch (error) { setNotice(apiError(error).message); return; }
+          clearMemberView();
+          await refreshAccount().catch(error => setNotice(apiError(error).message));
         }}>로그아웃</button>
         <button className="travel-control" onClick={() => { setWithdrawTarget(member); setAccount('withdraw'); }}>회원 탈퇴</button></div> :
       account === 'nickname' && member ? <NicknameForm current={member.nickname} onDone={next => { setMember(next); setAccount(undefined); }}/> :

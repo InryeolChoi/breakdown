@@ -11,6 +11,8 @@ export type CatalogItem = {
   sceneKey: string;
   type: 'TRAVEL' | 'STAY_HOME';
   diceFace: number | null;
+  /** Who the place is for; `accessible` is whether the current visitor may go. */
+  accessLevel: 'PUBLIC' | 'MEMBER';
   accessible: boolean;
 };
 

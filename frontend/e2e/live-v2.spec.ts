@@ -70,6 +70,34 @@ async function departForMemberDestination(page: Page) {
   throw new Error('no member-only destination in 24 normal rolls');
 }
 
+async function departForQuyNhon(page: Page) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const ticket = await rollUntil(page, 'travel');
+    if ((await ticket.textContent())?.includes('꾸이년')) {
+      expect(await depart(page, false)).toBe('quy-nhon');
+      return;
+    }
+    await ticket.getByRole('button', {name: '닫기'}).click();
+    await expect(page.getByRole('button', {name: '주사위 던지기'})).toBeEnabled({timeout: 20_000});
+  }
+  throw new Error('no Quy Nhon ticket in 60 normal rolls');
+}
+
+/** Holds matching requests until `release()`; `arrived` resolves when the first one is held. */
+async function holdRequests(page: Page, url: string, method: string) {
+  let release!: () => void;
+  let seen!: () => void;
+  const released = new Promise<void>(resolve => { release = resolve; });
+  const arrived = new Promise<void>(resolve => { seen = resolve; });
+  await page.route(url, async route => {
+    if (route.request().method() !== method) { await route.fallback(); return; }
+    seen();
+    await released;
+    await route.continue().catch(() => undefined);
+  });
+  return {arrived, release};
+}
+
 const storedTrip = (page: Page) => page.evaluate(key => sessionStorage.getItem(key), tripKey);
 
 async function sessionStatus(request: APIRequestContext, id: string) {
@@ -502,5 +530,121 @@ test.describe('development server, member through the development login', () => 
     await page.unroute('**/api/auth/me');
     const me = await (await page.request.get('/api/auth/me')).json();
     expect(me.authenticated).toBe(false);
+  });
+
+  test('꾸이년이 회원 전용으로 바뀐 뒤 그곳에서 로그아웃하면 장면을 닫고 전광판은 서버 카탈로그를 따른다', async ({page}) => {
+    await openAirport(page);
+    await devLogin(page, `catalog-logout-${Date.now()}`);
+    const nickname = page.getByRole('dialog', {name: '닉네임 설정'});
+    await nickname.getByLabel('닉네임').fill('카탈로그 검증');
+    await nickname.getByRole('button', {name: '저장'}).click();
+    await departForQuyNhon(page);
+    catalogSql("UPDATE destination SET access_level = 'MEMBER' WHERE slug = 'quy-nhon'");
+    try {
+      // The account check fails after the logout; the scene must not depend on it.
+      await page.route('**/api/auth/me', route => route.request().method() === 'GET'
+        ? route.fulfill({status: 503, json: {code: 'INTERNAL_ERROR'}}) : route.continue());
+      await page.getByRole('button', {name: '설정'}).click();
+      await page.getByRole('button', {name: '내 계정'}).click();
+      await page.getByRole('button', {name: '로그아웃'}).click();
+      await expect(page.getByRole('button', {name: '로그인', exact: true})).toBeVisible({timeout: 6_000});
+      await expect(page.locator(airportScene)).toBeVisible({timeout: 30_000});
+      await expect(page.getByRole('textbox', {name: '이곳에 남기고 싶은 이야기'})).toHaveCount(0);
+      expect(await storedTrip(page)).toBeNull();
+      const quyNhon = page.locator('.airport-board li').filter({hasText: '꾸이년'});
+      await expect(quyNhon).toHaveAttribute('data-ready', 'false');
+      await expect(quyNhon).toContainText('회원 전용');
+      await expect(page.locator('.airport-board li[data-ready="true"]')).toHaveCount(0);
+    } finally {
+      catalogSql("UPDATE destination SET access_level = 'PUBLIC' WHERE slug = 'quy-nhon'");
+    }
+  });
+
+  // Logout, withdrawal and a roll in every order that leaves the old account's answer last.
+  async function memberAtAirport(page: Page, name: string) {
+    await openAirport(page);
+    await devLogin(page, `${name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    const nickname = page.getByRole('dialog', {name: '닉네임 설정'});
+    await nickname.getByLabel('닉네임').fill(name);
+    await nickname.getByRole('button', {name: '저장'}).click();
+    await expect(page.getByRole('button', {name})).toBeVisible();
+  }
+  async function expectGuestAirport(page: Page) {
+    await expect(page.getByRole('button', {name: '로그인', exact: true})).toBeVisible({timeout: 10_000});
+    await expect(page.getByRole('dialog')).toHaveCount(0, {timeout: 10_000});
+    await expect(page.getByRole('button', {name: '주사위 던지기'})).toBeEnabled({timeout: 10_000});
+    await expect(page.locator(airportScene)).toBeVisible();
+    expect(await storedTrip(page)).toBeNull();
+  }
+
+  test('로그아웃 중 시작한 추첨의 응답이 로그아웃 뒤에 와도 추첨 화면에 멈추지 않는다', async ({page}) => {
+    await memberAtAirport(page, '경합 하나');
+    const logout = await holdRequests(page, '**/api/auth/logout', 'POST');
+    const roll = await holdRequests(page, '**/api/travel/roll', 'POST');
+    await page.getByRole('button', {name: '경합 하나'}).click();
+    await page.getByRole('button', {name: '로그아웃'}).click();
+    await logout.arrived;
+    await page.getByRole('dialog', {name: '내 계정'}).getByRole('button', {name: '닫기'}).click();
+    await page.getByRole('button', {name: '주사위 던지기'}).click();
+    await roll.arrived;
+    const loggedOut = page.waitForResponse(response => response.url().endsWith('/api/auth/logout'));
+    logout.release();
+    expect((await loggedOut).status()).toBe(204);
+    const rolled = page.waitForResponse(response => response.url().endsWith('/api/travel/roll'));
+    roll.release();
+    await rolled;
+    await expectGuestAirport(page);
+  });
+
+  test('로그아웃 중 시작한 추첨의 항공권이 먼저 와도 로그아웃 뒤에는 닫힌다', async ({page}) => {
+    await memberAtAirport(page, '경합 둘');
+    const logout = await holdRequests(page, '**/api/auth/logout', 'POST');
+    await page.getByRole('button', {name: '경합 둘'}).click();
+    await page.getByRole('button', {name: '로그아웃'}).click();
+    await logout.arrived;
+    await page.getByRole('dialog', {name: '내 계정'}).getByRole('button', {name: '닫기'}).click();
+    await page.getByRole('button', {name: '주사위 던지기'}).click();
+    await expect(page.getByRole('dialog')).toBeVisible({timeout: 20_000});
+    const loggedOut = page.waitForResponse(response => response.url().endsWith('/api/auth/logout'));
+    logout.release();
+    expect((await loggedOut).status()).toBe(204);
+    await expectGuestAirport(page);
+  });
+
+  test('추첨 중 로그아웃하고 추첨 응답이 나중에 와도 공항으로 돌아온다', async ({page}) => {
+    await memberAtAirport(page, '경합 셋');
+    const roll = await holdRequests(page, '**/api/travel/roll', 'POST');
+    await page.getByRole('button', {name: '주사위 던지기'}).click();
+    await roll.arrived;
+    await page.getByRole('button', {name: '경합 셋'}).click();
+    await page.getByRole('button', {name: '로그아웃'}).click();
+    await expect(page.getByRole('button', {name: '로그인', exact: true})).toBeVisible();
+    const rolled = page.waitForResponse(response => response.url().endsWith('/api/travel/roll'));
+    roll.release();
+    await rolled;
+    await expectGuestAirport(page);
+  });
+
+  test('탈퇴 중 시작한 추첨의 응답이 탈퇴 뒤에 와도 추첨 화면에 멈추지 않는다', async ({page}) => {
+    await memberAtAirport(page, '경합 넷');
+    const withdrawal = await holdRequests(page, '**/api/auth/me', 'DELETE');
+    const roll = await holdRequests(page, '**/api/travel/roll', 'POST');
+    await page.getByRole('button', {name: '경합 넷'}).click();
+    await page.getByRole('button', {name: '회원 탈퇴'}).click();
+    await page.getByRole('dialog', {name: '회원 탈퇴'}).getByRole('button', {name: '탈퇴하기'}).click();
+    await withdrawal.arrived;
+    await page.getByRole('dialog', {name: '회원 탈퇴'}).getByRole('button', {name: '닫기'}).click();
+    await page.getByRole('button', {name: '주사위 던지기'}).click();
+    await roll.arrived;
+    const deleted = page.waitForResponse(response =>
+      response.url().endsWith('/api/auth/me') && response.request().method() === 'DELETE');
+    withdrawal.release();
+    expect((await deleted).status()).toBe(204);
+    await expect(page.locator('.travel-notice.error')).toContainText('탈퇴했어요');
+    const rolled = page.waitForResponse(response => response.url().endsWith('/api/travel/roll'));
+    roll.release();
+    await rolled;
+    await page.locator('.travel-notice.error').getByRole('button', {name: '닫기'}).click();
+    await expectGuestAirport(page);
   });
 });
