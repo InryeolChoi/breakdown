@@ -83,7 +83,9 @@ export default function TravelApp() {
   const [ready, setReady] = useState(false);
   const control = useRef<SceneControl | null>(null);
   const readGameTiming = useCallback(() => control.current?.readGameTiming(), []);
-  const rollPending = useRef(false);
+  // The roll in progress, if any. Each roll holds its own token, so only that roll can release the lock,
+  // and a change of account drops the lock of a roll made for the previous one.
+  const rollPending = useRef<object | null>(null);
   // The Idempotency-Key of a roll whose answer never arrived; the next press asks for the same draw.
   const pendingRoll = useRef<PendingRoll | undefined>(undefined);
   const accountGeneration = useRef(0);
@@ -246,22 +248,28 @@ export default function TravelApp() {
   }
   /** After any change of who is signed in: the catalog's access and the roll's owner change with it. */
   async function refreshAccount() {
+    const {failure} = await reloadAccount();
+    if (failure) throw failure;
+  }
+  /** Like refreshAccount, but reports instead of throwing, with the catalog when it arrived. */
+  async function reloadAccount(): Promise<{places?: CatalogItem[]; failure?: unknown}> {
     const generation = accountGeneration.current;
     const current = () => generation === accountGeneration.current;
     let failure: unknown;
+    let places: CatalogItem[] | undefined;
     try {
       const me = await travelApi.me();
-      if (!current()) return;
+      if (!current()) return {};
       setMember(me.member);
       setProviders(me.loginProviders);
     } catch (error) { failure = error; }
     // Asked even when the account check fails: which places are open must come from the server's
     // current catalog, not from the view the previous account had.
     try {
-      const places = await travelApi.destinations();
+      places = await travelApi.destinations();
       if (current()) setCatalog(places);
     } catch (error) { failure ??= error; }
-    if (failure) throw failure;
+    return {places: current() ? places : undefined, failure};
   }
   function closeNotice() {
     setNotice('');
@@ -286,7 +294,8 @@ export default function TravelApp() {
 
   async function roll() {
     if (!ready || rollPending.current || stage !== 'airport') return;
-    rollPending.current = true;
+    const lock = {};
+    rollPending.current = lock;
     const generation = accountGeneration.current;
     setRecovery(undefined);
     setStage('rolling');
@@ -301,13 +310,34 @@ export default function TravelApp() {
       setMember(me.member);
       setProviders(me.loginProviders);
       const previous = pendingRoll.current ?? storedRoll();
-      const attempt = previous?.subject === me.rollSubject ? previous : {key: newKey(), subject: me.rollSubject};
+      const retried = previous?.subject === me.rollSubject;
+      const attempt = retried ? previous : {key: newKey(), subject: me.rollSubject};
       savePendingRoll(attempt);
       const [result] = await Promise.all([
         travelApi.roll({key: attempt.key, subject: attempt.subject, testOutcome}),
         new Promise(resolve => setTimeout(resolve, delay)),
       ]);
       if (generation !== accountGeneration.current) return;
+      // A retried key returns the draw the server made then, even if the place has since been closed
+      // to this visitor. Ask about the trip as it stands before opening the ticket.
+      if (retried && !result.endedAt && result.outcome === 'TRAVEL') {
+        try {
+          await travelApi.session(result.sessionId);
+        } catch (error) {
+          if (generation !== accountGeneration.current) return;
+          const failure = apiError(error);
+          if (failure.transient) throw error;
+          savePendingRoll(undefined);
+          const closed = failure.code === 'DESTINATION_FORBIDDEN' || failure.code === 'DESTINATION_UNAVAILABLE';
+          if (closed) await travelApi.end(result.sessionId).catch(() => undefined);
+          if (generation !== accountGeneration.current) return;
+          control.current?.showDice(null);
+          setNotice(closed ? closedPlace : failure.message);
+          setStage('airport');
+          return;
+        }
+        if (generation !== accountGeneration.current) return;
+      }
       savePendingRoll(undefined);
       if (result.endedAt) {
         control.current?.showDice(null);
@@ -338,7 +368,7 @@ export default function TravelApp() {
       // The notice sits over the roll button on small screens, so it carries its own retry.
       if (failure.transient || failure.code === 'ROLL_SUBJECT_CHANGED') setRecovery('roll');
       setStage('airport');
-    } finally { rollPending.current = false; }
+    } finally { if (rollPending.current === lock) rollPending.current = null; }
   }
   function depart() {
     if (!trip) return;
@@ -370,12 +400,14 @@ export default function TravelApp() {
 
   /**
    * After a logout or withdrawal succeeds, before the account check. Answers to requests made for the
-   * old account are dropped (`accountGeneration`), and whatever it drew or opened closes at once: a
-   * roll in progress, a ticket, or a trip. The trip belongs to that account, so the guest can neither
-   * continue nor end it, whichever place it is.
+   * old account are dropped (`accountGeneration`, the roll lock), and whatever was drawn or opened
+   * closes at once: a roll in progress, a ticket, or a trip, since the screen cannot tell a member's
+   * trip from a guest's. A departed trip keeps its key for `reopenGuestTrip`, which asks the server.
+   * Returns that key.
    */
   function clearMemberView() {
     accountGeneration.current++;
+    rollPending.current = null;
     savePendingRoll(undefined);
     setMember(null);
     setWithdrawTarget(undefined);
@@ -384,10 +416,51 @@ export default function TravelApp() {
     // Until the guest catalog arrives, open only what the server last called public.
     setCatalog(places => places.map(place => ({...place, accessible: place.accessible && place.accessLevel === 'PUBLIC'})));
     const {stage: shown, trip: drawn} = view.current;
+    const departed = shown === 'flight' || shown === 'arrived' ? readTripKey() : null;
     if (shown !== 'airport' || drawn) {
-      clearTripKey();
+      if (!departed) clearTripKey();
       resetTrip();
     }
+    return departed;
+  }
+  /**
+   * Reopens a trip closed by clearMemberView only if the server lets the signed-out visitor continue
+   * it: a guest trip to a place the guest catalog still opens. A member's trip (401), a closed place,
+   * or an ended or unknown trip drops the key. When the server cannot be asked, the scene stays closed
+   * and the key stays for the next restore.
+   */
+  async function reopenGuestTrip(id: string | null, places: readonly CatalogItem[] | undefined) {
+    if (!id) return;
+    const generation = accountGeneration.current;
+    const untouched = () => generation === accountGeneration.current && readTripKey() === id &&
+      view.current.stage === 'airport' && !view.current.trip;
+    try {
+      const result = await travelApi.session(id);
+      if (!untouched()) return;
+      const destination = places && !result.endedAt ? playableDestination(result.destination, places) : undefined;
+      if (destination) {
+        setTrip({...result, destination});
+        setStage('arrived');
+      } else if (places) {
+        clearTripKey();
+      }
+    } catch (error) {
+      if (!untouched()) return;
+      const failure = apiError(error);
+      if (failure.transient) return;
+      clearTripKey();
+      if (failure.code === 'DESTINATION_FORBIDDEN' || failure.code === 'DESTINATION_UNAVAILABLE') {
+        await travelApi.end(id).catch(() => undefined);
+      }
+    }
+  }
+  /** After a logout or withdrawal succeeds. */
+  async function leaveAccount(notice?: string) {
+    const departed = clearMemberView();
+    if (notice) setNotice(notice);
+    const {places, failure} = await reloadAccount();
+    if (failure && !notice) setNotice(apiError(failure).message);
+    await reopenGuestTrip(departed, places);
   }
 
   function action(spot: Spot) {
@@ -564,8 +637,7 @@ export default function TravelApp() {
         <button className="travel-primary" onClick={async () => {
           try { await travelApi.logout(); }
           catch (error) { setNotice(apiError(error).message); return; }
-          clearMemberView();
-          await refreshAccount().catch(error => setNotice(apiError(error).message));
+          await leaveAccount();
         }}>로그아웃</button>
         <button className="travel-control" onClick={() => { setWithdrawTarget(member); setAccount('withdraw'); }}>회원 탈퇴</button></div> :
       account === 'nickname' && member ? <NicknameForm current={member.nickname} onDone={next => { setMember(next); setAccount(undefined); }}/> :
@@ -575,11 +647,7 @@ export default function TravelApp() {
           setAccount(undefined);
           setNotice('계정이 바뀌어 이전 탈퇴 요청을 취소했어요.');
           void refreshAccount().catch(() => undefined);
-        }} onDone={async () => {
-        clearMemberView();
-        setNotice('탈퇴했어요. 남긴 비눗방울과 여행 기록을 지웠어요.');
-        await refreshAccount().catch(() => undefined);
-      }}/> :
+        }} onDone={() => leaveAccount('탈퇴했어요. 남긴 비눗방울과 여행 기록을 지웠어요.')}/> :
       (account === 'signup' || account === 'login') && travelApi.demoAccount ?
         <AccountForm mode={account} onDone={async () => { setAccount(undefined); await refreshAccount().catch(() => undefined); }}/> :
       account === 'login' ? <LoginOptions providers={providers} onDone={async newMember => {
