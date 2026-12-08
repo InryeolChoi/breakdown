@@ -279,7 +279,7 @@ V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](
    - 이 시점의 운영 프런트는 이전 이미지(V1이나 Mock 기반 V2)라 V2 API를 부르지 않는다. 화면은 그대로다.
    - 6절의 적용 완료 기준을 확인한다. 하나라도 맞지 않으면 롤백 계획의 4단계 행으로 간다.
 5. **Caddy 전환**
-   - `caddy reload`만으로는 바뀌지 않는다. Caddyfile은 파일 하나를 바인드 마운트한다. `git checkout`이 파일을 새 inode로 바꾸면 실행 중인 gateway는 이전 파일을 계속 읽는다(리허설에서 해시로 확인).
+   - `caddy reload`만으로는 바뀌지 않는다. Caddyfile은 파일 하나를 바인드 마운트한다. 파일을 이름 바꾸기로 교체하면 단일 파일 바인드 마운트는 이름 바꾸기로 교체된 새 파일을 보지 못한다. Linux Docker는 이전 inode(이전 내용)를 계속 보고, 리허설의 Docker Desktop에서는 실행 중인 gateway가 파일을 아예 열지 못했다(`No such file`). 어느 쪽이든 `reload`로는 새 파일을 읽지 않는다.
    - 운영 Compose 인자로 새 컨테이너에서 검증한 뒤(`run --rm --no-deps -T gateway caddy validate ...`) gateway를 다시 만든다(`up -d --no-deps --force-recreate gateway`). 인증서는 `caddy_data` 볼륨에 있어 유지된다.
    - 호스트 파일과 컨테이너 안 `/etc/caddy/Caddyfile`의 해시가 같아야 한다. 정확한 명령은 [체크리스트 4단계](RELEASE_CHECKLIST.md#4-caddy-전환)다.
    - `curl https://breakdoze.com/api/auth/me`가 `200`이어야 한다. `POST /api/auth/dev-login`은 `404`여야 한다.
@@ -317,7 +317,7 @@ V11 복원본에서는 먼저 관리자 자격 증명으로 [역할 설정 SQL](
 | 실패 지점 | 조치 | 데이터 |
 | --- | --- | --- |
 | 6–7단계 프런트 | 0단계에서 기록한 이전 프런트 digest로 되돌린다. 이전 프런트는 V2 API를 부르지 않으므로 백엔드·Caddy와 무관하게 동작한다. | 영향 없음 |
-| 5단계 Caddy | 이전 SHA로 체크아웃하고 gateway를 다시 만든다(`reload`만으로는 이전 파일을 읽지 않는다). 새 프런트가 이미 올라갔다면 프런트도 함께 되돌린다. | 영향 없음 |
+| 5단계 Caddy | 이전 SHA의 파일을 놓고(`release-state.sh place-files`) gateway를 다시 만든다(`reload`만으로는 교체된 파일을 읽지 않는다). 새 프런트가 이미 올라갔다면 프런트도 함께 되돌린다. | 영향 없음 |
 | 4단계 백엔드 기동 실패, 적용 완료 기준 불충족 | 0단계에서 기록한 이전(V1) 백엔드 digest로 기동한다. Flyway 설정은 그대로 둔다. 실패 원인과 `flyway_schema_history`, 적용된 객체를 대조한다. 그다음 같은 릴리스로 재시도할지, 5절 복원을 할지 결정한다. | 지우지 않는다. V2 테이블은 남는다 |
 | 7단계 이후 V2 기능 결함 | 프런트, Caddy, 백엔드 순서로 V1/Mock 이미지와 이전 설정으로 되돌린다. 회원·여행·비눗방울 데이터는 DB에 남는다. 다음 V2 배포에서 다시 쓴다. | 지우지 않는다 |
 | DB 손상 | [체크리스트의 장애 복구](RELEASE_CHECKLIST.md#장애-복구백업에서-db-되살리기)(쓰기 중지 → 복원 → 권한 검증 → 이름 바꿔 전환 → HTTPS). 사용자 승인이 필요하다. | 백업 이후 쓰기 손실. 원본은 이름을 바꿔 보존 |
