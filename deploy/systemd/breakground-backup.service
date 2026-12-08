@@ -1,0 +1,18 @@
+# Installed as /etc/systemd/system/breakground-backup.service; started by breakground-backup.timer
+# or by hand right before a manual release (docs/v2/RELEASE_CHECKLIST.md, step 1).
+[Unit]
+Description=Breakdoze PostgreSQL backup (pg_dump -Fc, verified, 7 days)
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+# scripts/backup-postgres.py from a reviewed commit, root-owned and not writable by others.
+ExecStart=/usr/local/libexec/breakground-backup
+UMask=0077
+# Up to 30 min waiting for a deployment's lock, then the dump.
+TimeoutStartSec=45min
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full

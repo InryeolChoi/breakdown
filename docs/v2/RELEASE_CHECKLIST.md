@@ -58,10 +58,43 @@ export P STATE; R="bash /root/release-state.sh"
 - [ ] 운영 `.env`에 `BREAKDOZE_PUBLIC_URL=https://breakdoze.com`, `BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID`, `BREAKDOZE_OAUTH_GOOGLE_CLIENT_SECRET`을 넣는다. Apple 변수는 비워 둔다. `BREAKDOZE_OAUTH_PROVIDERS`는 넣지 않는다(기본 `google`).
 - [x] `aws login`(MFA) 뒤 `scripts/inspect-production.sh`로 운영 스냅숏을 받는다. 결과는 커밋하지 않는다. (2026-12-08 완료)
 - [ ] 개인정보처리방침을 공개하고 Google 브랜딩에 링크를 넣는다. 그 뒤 Google 앱을 프로덕션으로 게시한다(마지막 검증 뒤).
-- [ ] 저장소 변수 `LIGHTSAIL_AUTO_DEPLOY`를 `false`로 바꾼다. 전환이 끝나고 `active.json`이 새 릴리스를 가리킨 뒤 다시 켠다.
+- [x] 저장소 변수 `LIGHTSAIL_AUTO_DEPLOY`를 `false`로 바꾼다. (2026-12-08 15:06 UTC 완료, 다시 조회해 `false` 확인) 다시 켜는 것은 V2 배포 구조와 자동 배포의 호환성을 확인한 뒤 따로 정한다.
+- [x] 백업 정책을 정한다. (2026-12-09) 매일 04:00 KST에 호스트 안에서 DB 덤프, 7일 보관, 배포 직전 덤프와 검증. Lightsail 자동·수동 스냅숏은 만들지 않고 S3 외부 백업은 나중에 검토한다. 인스턴스를 잃으면 같은 디스크의 덤프도 함께 잃는다는 위험은 받아들였다.
+- [ ] [정기 백업 설치](#정기-백업-설치-별도-승인)를 승인한다.
 - [ ] `v2/integration` → `main` 병합 PR을 검토하고 승인한다. `Required CI`와 `Release images`가 통과해야 한다.
 - [ ] 방이 닫힌 시간대를 정하고, 전환·롤백·복구 실행을 승인한다.
 - [ ] 실제 Google 로그인 왕복과 휴대전화(iOS Safari, Android Chrome) 확인을 한다. 개발 로그인 테스트는 이것을 대신하지 않는다.
+
+## 정기 백업 설치 (별도 승인)
+
+`main` 병합 뒤, 전환 전에 한 번 설치한다. 설치할 파일은 운영의 릴리스 이력(`main`)에서 꺼내므로 병합 전에는 설치할 수 없다. [셸 준비](#셸-준비)처럼 root 셸을 열고 변수 설정, fetch, merge-base 확인까지 한다. **잠금(`exec 9>>…; flock`)은 잡지 않는다.** 서비스가 스스로 잠금을 잡기 때문이다. 잠금을 쥔 셸에서 `systemctl start`를 하면 서비스가 30분 기다린 뒤 실패한다.
+
+| 파일 | 하는 일 |
+| --- | --- |
+| [`scripts/backup-postgres.py`](../../scripts/backup-postgres.py) → `/usr/local/libexec/breakground-backup` | 배포 잠금(`deploy.lock`, 최대 30분 대기)을 잡는다. 잠금을 이미 쥔 셸은 `--lock-fd`로 그 fd를 넘긴다. `backup_file`과 같은 디렉터리에 임시 파일(0600)로 `pg_dump -Fc`를 받고, `pg_restore --list`에 `flyway_schema_history` 데이터가 있는지 확인한다. 통과하면 `breakground-<UTC 시각>.dump`로 이름을 바꾸고 `backup_file`을 그 파일로 원자적으로 바꾼다(하드 링크 + rename). 그다음에만 7일이 지난 날짜별 덤프를 지운다. 실패하면 기존 파일을 하나도 바꾸지 않고 종료 코드 1로 끝난다. 처음 실행할 때 기존 `pre-ssh-release.dump`는 `.previous.<시각>`으로 보존한다. |
+| [`deploy/systemd/breakground-backup.service`](../../deploy/systemd/breakground-backup.service) | 위 프로그램을 한 번 실행한다(oneshot). 실패하면 유닛이 `failed`가 되고, 이유는 저널에 남는다. |
+| [`deploy/systemd/breakground-backup.timer`](../../deploy/systemd/breakground-backup.timer) | 매일 `04:00 Asia/Seoul`(19:00 UTC). 인스턴스가 꺼져 있어 놓친 실행은 다음 부팅 때 한다. |
+
+```sh
+B=/var/backups/breakground
+stat -c '%a %U' $B                                        # 700 root (2026-12-08 확인)
+git -C $P show $SHA:scripts/backup-postgres.py > /usr/local/libexec/breakground-backup.next
+chmod 755 /usr/local/libexec/breakground-backup.next && mv -f /usr/local/libexec/breakground-backup.next /usr/local/libexec/breakground-backup
+for unit in service timer; do
+  git -C $P show $SHA:deploy/systemd/breakground-backup.$unit > /etc/systemd/system/breakground-backup.$unit
+  chmod 644 /etc/systemd/system/breakground-backup.$unit
+done
+systemctl daemon-reload
+systemctl start breakground-backup.service                # 지금 한 번
+journalctl -u breakground-backup -n 20 --no-pager
+ls -l $B
+systemctl enable --now breakground-backup.timer
+systemctl list-timers breakground-backup.timer
+```
+
+- [ ] 저널에 `wrote …/breakground-<시각>.dump (… bytes, pg_restore --list ok)`가 있다. `pre-ssh-release.dump`가 그 파일과 같은 inode다(`ls -li`). 처음 실행했다면 `pre-ssh-release.dump.previous.<시각>`도 있다. 모든 파일이 `-rw------- root`다.
+- [ ] `list-timers`의 다음 실행이 다음 19:00 UTC다.
+- [ ] 확인 방법: `systemctl status breakground-backup.service`와 `ls -l $B`. 실패를 알리는 별도 알림은 없다. 백업이 24시간 넘게 갱신되지 않으면 자동 배포가 "A backup created within the last 24 hours is required"로 멈추는 것이 간접 신호다.
 
 ## 0. 사전 점검
 
@@ -85,14 +118,15 @@ export P STATE; R="bash /root/release-state.sh"
 
 ## 1. 백업
 
+정기 백업과 같은 프로그램을 지금 한 번 실행한다. 덤프 검증(`pg_restore --list`), 원자적 교체, 권한이 같다. 이 덤프도 7일 보관 규칙을 따른다. `systemctl start`는 쓰지 않는다. 이 셸이 fd 9로 배포 잠금을 쥐고 있어서, 서비스로 실행하면 잠금을 30분 기다린 뒤 실패한다. 그래서 프로그램을 이 셸에서 직접 실행하고 잠금 fd를 넘긴다(프로그램이 fd 9가 `deploy.lock`인지 확인한다).
+
 ```sh
-umask 077
-B=/path/to/backups/breakground-$(date +%Y%m%d-%H%M)-pre-v2.dump
-$C exec -T postgres pg_dump -U breakground -Fc breakground > "$B"
-$C exec -T postgres pg_restore --list < "$B" > /dev/null && ls -l "$B"
+/usr/local/libexec/breakground-backup --lock-fd 9
+ls -li /var/backups/breakground
 ```
 
-- [ ] 파일 크기가 0이 아니고 `pg_restore --list`가 통과한다. 걸린 시간을 적는다(복구 시간 추정에 쓴다).
+- [ ] 마지막 줄이 방금 시각의 `wrote … pg_restore --list ok`다. 파일 크기가 0이 아니다. 걸린 시간을 적는다(복구 시간 추정에 쓴다).
+- [ ] 아래 [장애 복구](#장애-복구백업에서-db-되살리기)의 `B`는 이 파일(`/var/backups/breakground/pre-ssh-release.dump` 또는 그 날짜별 이름)이다.
 
 ## 2. 릴리스 파일과 이미지
 
@@ -174,7 +208,7 @@ $R check $SHA
 ```
 
 - [ ] `release state consistent: $SHA`가 나온다. 파일, `.env`, 실행 중인 이미지, `active.json`이 모두 새 릴리스를 가리킨다.
-- [ ] root 셸을 닫아 잠금을 푼다. 그다음 `LIGHTSAIL_AUTO_DEPLOY`를 다시 켠다.
+- [ ] root 셸을 닫아 잠금을 푼다. `LIGHTSAIL_AUTO_DEPLOY`는 끈 채로 둔다. 다시 켜는 것은 V2 배포 구조와의 호환성을 확인한 뒤 따로 정한다.
 
 ## 롤백(V1/Mock 이미지로)
 
@@ -235,9 +269,20 @@ Compose 파일과 `.env`는 바꾸지 않는다. 앱 접속 문자열은 그대�
 - **자동 배포와 `.env`.** `deploy-verified-release.py`는 `.env`의 이미지 값을 고치지 않는다. V2 전환 뒤 첫 자동 배포가 끝나면 `.env`가 다시 이전 이미지를 가리킨다. 다음 수동 작업의 0단계 `check`가 이를 잡고, 정해진 정렬 절차로 맞춘다. 자동 배포가 `.env`도 갱신하게 하는 것은 출시 후 백로그다.
 - **메모리.** 2GB 인스턴스에 스왑이 없고, 사용 가능 메모리는 약 920MB다. 0·6단계에서 측정하고, 메모리 부족은 롤백 조건으로 둔다. 인스턴스 증설이나 스왑 추가는 측정 뒤에 결정한다.
 - **SSH.** Lightsail 방화벽의 22번이 `0.0.0.0/0`이다(11-22에는 제한, 이후 변경 기록 없음, 자동 배포 러너 때문으로 추정). 접속은 키·인증서로만 되고, 배포 계정은 정해진 명령만 실행한다. 범위 축소는 출시 후 검토한다.
-- **정기 백업.** 정기 덤프와 자동 스냅숏이 없다. 전환 직전 1단계 백업은 이 체크리스트에 있고, 정기 백업은 5단계 논의에서 정한다.
+- **정기 백업.** 매일 04:00 KST에 호스트 안에서 덤프하고 7일 보관한다([설치](#정기-백업-설치-별도-승인)). 덤프는 DB와 같은 디스크에 있어서 인스턴스를 잃으면 함께 잃는다. 이 위험은 무료 베타 동안 받아들였다(2026-12-09 결정). S3 같은 외부 보관은 나중에 검토한다. Lightsail 스냅숏은 만들지 않는다.
+- **자동 배포 재개.** 다시 켜기 전에 V2 배포 구조와 맞는지 확인한다. 알려진 차이: 자동 배포는 `.env`의 이미지 값을 고치지 않는다(위 항목). 자동 배포는 24시간 이내 백업을 요구하는데, 정기 백업이 이를 채운다.
 
 ## 격리 리허설 결과
+
+### 정기 백업 (`scripts/rehearse-backup.sh`, 2026-12-09)
+
+- 운영 Compose 파일의 PostgreSQL 17만 격리된 프로젝트로 띄운다. 운영과 같은 스키마(Flyway V1–V11과 이력)를 넣는다.
+- 첫 실행: 날짜별 덤프와 `backup_file`이 같은 inode다. 손으로 만든 기존 백업은 `.previous`로 그대로 남는다. 파일은 0600, 디렉터리는 0700이고 임시 파일이 남지 않는다.
+- `backup_file`을 새 DB에 `pg_restore --exit-on-error`로 실제 복원하고, 모든 테이블의 행 수와 Flyway 버전(11)을 원본과 비교한다.
+- 보관: 지난 1–9일 이름의 덤프를 두고 실행하면 7–9일 것만 지워진다. 같은 시각에 만든 7일 전 덤프는 지워진다. 1–6일, 다른 이름의 파일, 1시간이 안 된 임시 파일은 남고, 오래된 임시 파일은 지워진다. 실패한 실행은 아무것도 지우지 않는다.
+- 실패 네 가지(DB 중지, Flyway 이력이 없는 아카이브, 배포가 잠금을 쥠, 남이 읽을 수 있는 백업 디렉터리)는 모두 종료 코드 1과 한 줄 이유를 남긴다. 파일 목록과 `backup_file`은 바뀌지 않는다.
+- 수동 배포 셸처럼 호출한 쪽이 잠금을 쥐고 fd를 넘기면(`--lock-fd 9`) 바로 백업한다. 다른 파일의 fd는 거부한다.
+- systemd 유닛: Ubuntu 24.04에서 `systemd-analyze verify`를 통과한다. `04:00 Asia/Seoul`의 다음 실행은 매일 19:00 UTC다. 운영과 같은 Python 3.12에서 프로그램이 실행되고, 설정이 없으면 이유를 남기고 실패한다.
 
 `scripts/rehearse-v2-cutover.sh`가 위 단계를 실행한다(2026-12-07, 로컬 Docker). 운영 서버, 운영 DB, AWS에는 접근하지 않았다.
 
