@@ -12,6 +12,9 @@
 # atomically) → V2 again → disaster recovery: restore a backup and switch the backend to it.
 # Everything lives in one Compose project (printed at the start) with its own network and volumes,
 # removed at the end; release state (active.json) is a file in the scratch directory.
+# The site directory is laid out like production: not a work tree, its git directory a bare release
+# history, image references in its .env and nowhere in the shell environment. Files, .env images and
+# the release record change only through scripts/release-state.sh, as in the checklist.
 # CUTOVER_BROWSER=1 also runs the guest browser scenarios of frontend/e2e/live-v2.spec.ts over HTTPS.
 set -euo pipefail
 
@@ -25,8 +28,14 @@ for image in "$previous_frontend" "$previous_backend" "$candidate_frontend" "$ca
 done
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+previous_sha=$(git -C "$root" rev-parse "$previous_ref^{commit}")
+candidate_sha=$(git -C "$root" rev-parse HEAD)
+git -C "$root" diff --quiet HEAD -- compose.production.yml deploy/Caddyfile deploy/limit-db-roles.sql scripts/release-state.sh ||
+  { echo 'Commit the deployment files first: the candidate files come from HEAD' >&2; exit 2; }
 scratch="$(mktemp -d)"
 site="$scratch/site"
+state="$scratch/state"
+mkdir -p "$state"
 project="breakdoze-cutover-$(basename "$scratch" | tr '[:upper:].' '[:lower:]-')"
 https_port=${CUTOVER_HTTPS_PORT:-19443}
 origin="https://localhost:$https_port"
@@ -53,8 +62,14 @@ services:
       RATE_LIMIT_SESSION_ISSUE_CAPACITY: '100000'
 YAML
 
+# Production layout: the release history is a bare repository the project directory points to.
+git clone -q --bare "$root" "$scratch/history.git"
+printf 'gitdir: %s\n' "$scratch/history.git" > "$site/.git"
+( umask 077; printf 'BREAKGROUND_FRONTEND_IMAGE=%s\nBREAKGROUND_BACKEND_IMAGE=%s\n' "$previous_frontend" "$previous_backend" > "$site/.env" )
+unset BREAKGROUND_FRONTEND_IMAGE BREAKGROUND_BACKEND_IMAGE
+
 compose() {
-  docker compose --env-file /dev/null -p "$project" --project-directory "$site" \
+  docker compose --env-file "$site/.env" -p "$project" --project-directory "$site" \
     -f "$site/compose.production.yml" -f "$scratch/rehearsal-limits.yml" "$@"
 }
 cleanup() {
@@ -71,17 +86,14 @@ expect() { # label actual expected
 }
 # Replace a file the way git checkout does (a new inode), so the gateway's bind mount behaves as on the host.
 place() { cp "$1" "$2.next" && mv "$2.next" "$2"; }
-checkout_previous() {
-  git -C "$root" show "$previous_ref:compose.production.yml" > "$scratch/compose.previous"
-  git -C "$root" show "$previous_ref:deploy/Caddyfile" > "$scratch/Caddyfile.previous"
-  place "$scratch/compose.previous" "$site/compose.production.yml"
-  place "$scratch/Caddyfile.previous" "$site/deploy/Caddyfile"
+# The checklist's host helper, pointed at this stack.
+release() {
+  P="$site" STATE="$state" RELEASE_COMPOSE_OVERRIDE="$scratch/rehearsal-limits.yml" RELEASE_ALLOW_TAGS=1 \
+    COMPOSE_PROJECT_NAME="$project" bash "$root/scripts/release-state.sh" "$@" 2>&1 | sed 's/^/  /'
 }
-checkout_candidate() {
-  place "$root/compose.production.yml" "$site/compose.production.yml"
-  place "$root/deploy/Caddyfile" "$site/deploy/Caddyfile"
-}
-images() { export BREAKGROUND_FRONTEND_IMAGE=$1 BREAKGROUND_BACKEND_IMAGE=$2; }
+checkout_previous() { release place-files "$previous_sha"; }
+checkout_candidate() { release place-files "$candidate_sha"; }
+images() { release set-images "$1" "$2"; }
 # owner: the app and Flyway log in as the database owner, as production did before the role split.
 # split: breakground_app and breakground_flyway (deploy/limit-db-roles.sql).
 roles_as() {
@@ -136,29 +148,10 @@ v1_checks() { # label
   expect "$1 WebSocket /ws/rooms/$room" "$upgrade" 101
 }
 flyway_version() { psql_owner -Atc "select max(version::int) from flyway_schema_history where success"; }
-running_image() { docker inspect --format '{{.Image}}' "$(compose ps -q "$1")"; }
-image_id() { docker image inspect --format '{{.Id}}' "$1"; }
-# The release record, written the way scripts/deploy-verified-release.py writes it: temp file, fsync, rename.
-record_active() { # sha frontend backend
-  python3 - "$state/active.json" "$1" "$2" "$3" <<'PY_'
-import json, os, sys, tempfile
-path, sha, frontend, backend = sys.argv[1:]
-with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path), delete=False) as tmp:
-    json.dump({"sha": sha, "images": {"frontend": frontend, "backend": backend}}, tmp)
-    tmp.flush(); os.fsync(tmp.fileno())
-os.replace(tmp.name, path)
-PY_
-}
-expect_active_matches_running() {
-  local frontend backend
-  frontend=$(json 'value["images"]["frontend"]' < "$state/active.json")
-  backend=$(json 'value["images"]["backend"]' < "$state/active.json")
-  expect "running frontend = active.json ($(json 'value["sha"]' < "$state/active.json"))" "$(running_image frontend)" "$(image_id "$frontend")"
-  expect "running backend = active.json" "$(running_image backend)" "$(image_id "$backend")"
-}
-caddyfile_hashes() { # prints "host container"
-  printf '%s %s' "$(shasum -a 256 "$site/deploy/Caddyfile" | cut -d' ' -f1)" \
-    "$(compose exec -T gateway sha256sum /etc/caddy/Caddyfile | cut -d' ' -f1)"
+caddyfile_hashes() { # prints "host container"; container is "unreadable" when the mount lost the file
+  local inside
+  inside=$(compose exec -T gateway sha256sum /etc/caddy/Caddyfile 2>/dev/null | cut -d' ' -f1 || true)
+  printf '%s %s' "$(shasum -a 256 "$site/deploy/Caddyfile" | cut -d' ' -f1)" "${inside:-unreadable}"
 }
 wait_healthy_backend() {
   for _ in {1..90}; do
@@ -167,8 +160,6 @@ wait_healthy_backend() {
   done
   fail "backend did not become healthy"
 }
-state="$scratch/state"
-mkdir -p "$state"
 
 step "Isolated project: $project"
 printf '  compose project %s, ports 127.0.0.1:%s/%s, site files %s\n' "$project" "$BREAKGROUND_HTTP_PORT" "$https_port" "$site"
@@ -199,8 +190,24 @@ wait_https /api/rooms 200
 open_rooms
 v1_checks baseline
 expect "V1 Caddy closes V2 API" "$(code "$origin/api/auth/me")" 404
-record_active "$previous_ref" "$previous_frontend" "$previous_backend"
-expect_active_matches_running
+release record "$previous_sha" "$previous_frontend" "$previous_backend"
+release check "$previous_sha"
+# The check must catch a .env that no longer names the recorded images (the automatic deployment
+# passes images through the environment and leaves .env as it was).
+images "$candidate_frontend" "$previous_backend" > /dev/null
+if release check "$previous_sha" > "$scratch/drift.txt"; then fail "check missed .env drift"; fi
+grep -q 'MISMATCH  .env frontend' "$scratch/drift.txt" || fail "check did not name the .env frontend"
+printf '  ok   check reports .env drift and fails\n'
+images "$previous_frontend" "$previous_backend" > /dev/null
+# Production as found on 2026-12-08: no deploy/limit-db-roles.sql on the host. Step 0 places that
+# file from the recorded release.
+rm "$site/deploy/limit-db-roles.sql"
+if release check "$previous_sha" > "$scratch/missing.txt"; then fail "check missed a missing file"; fi
+grep -q 'MISMATCH  deploy/limit-db-roles.sql' "$scratch/missing.txt" || fail "check did not name the missing file"
+# Only the missing file: replacing the mounted Caddyfile would leave the running gateway without it.
+release place-files "$previous_sha" deploy/limit-db-roles.sql > /dev/null
+release check "$previous_sha" > /dev/null
+printf '  ok   check reports the missing roles script; placing that file alone restores consistency\n'
 
 step "Backup before the cutover: pg_dump -Fc as the owner, then pg_restore --list"
 backup_started=$SECONDS
@@ -236,8 +243,12 @@ v1_checks "new backend, old gateway"
 
 step "Cutover 2/3: gateway (validate the candidate file, then recreate the gateway)"
 read -r host_hash container_hash <<< "$(caddyfile_hashes)"
-printf '  note after a git-checkout-style replace the running gateway reads %s (host file %s)\n' \
-  "$([[ $host_hash == "$container_hash" ]] && echo 'the new file' || echo 'the OLD file')" "${host_hash:0:12}"
+case "$container_hash" in
+  "$host_hash") seen='the new file' ;;
+  unreadable) seen='no file at all (the mount lost it)' ;;
+  *) seen="the old file (${container_hash:0:12})" ;;
+esac
+printf '  note after the files are replaced by rename, the running gateway sees %s; host file %s\n' "$seen" "${host_hash:0:12}"
 # Validate the candidate exactly as the gateway will read it: same image, same mount, same environment.
 compose run --rm --no-deps -T gateway caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 | tail -1 | sed 's/^/  /'
 compose up --no-build -d --no-deps --force-recreate gateway
@@ -251,8 +262,8 @@ step "Cutover 3/3: candidate frontend"
 images "$candidate_frontend" "$candidate_backend"
 compose up --no-build -d --no-deps frontend
 wait_https / 200
-record_active candidate "$candidate_frontend" "$candidate_backend"
-expect_active_matches_running
+release record "$candidate_sha" "$candidate_frontend" "$candidate_backend"
+release check "$candidate_sha"
 
 step "V2 over HTTPS"
 guest="$scratch/guest.cookies"
@@ -325,8 +336,8 @@ v1_checks rollback
 expect "V2 API closed again" "$(code "$origin/api/auth/me")" 404
 expect "flyway version unchanged" "$(flyway_version)" 17
 expect "V2 rows kept (trips/catalog)" "$(psql_owner -Atc "$counts")" "$before"
-record_active "$previous_ref" "$previous_frontend" "$previous_backend"
-expect_active_matches_running
+release record "$previous_sha" "$previous_frontend" "$previous_backend"
+release check "$previous_sha"
 
 step "V2 again after the rollback"
 checkout_candidate
@@ -342,8 +353,8 @@ expect "guest trip from before the rollback" "$(code -b "$guest" "$origin/api/tr
 expect "replacing roll" "$(guest_roll "$guest")" 201
 trip=$(json 'value["sessionId"]' < "$scratch/roll.json")
 v1_checks "V2 again"
-record_active candidate "$candidate_frontend" "$candidate_backend"
-expect_active_matches_running
+release record "$candidate_sha" "$candidate_frontend" "$candidate_backend"
+release check "$candidate_sha"
 
 step "Disaster recovery 1/4: backup of the V2 database, then writes the restore will lose"
 compose exec -T postgres pg_dump -U breakground -Fc breakground > "$scratch/v2.dump"
@@ -380,6 +391,6 @@ expect "trips in the serving database" "$(psql_owner -Atc "select count(*) from 
 expect "original kept as breakground_before_restore" "$(DB=breakground_before_restore psql_owner -Atc "select count(*) from travel_session")" "$((at_backup + 1))"
 expect "guest roll on the restored database" "$(guest_roll "$guest")" 201
 v1_checks restored
-expect_active_matches_running
+release check "$candidate_sha"
 
 step "Cutover rehearsal passed"

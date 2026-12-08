@@ -8,6 +8,8 @@
 # whether each is set, never values; image digests, file hashes, sizes, versions and counts. Review the
 # output before sharing it, and do not commit it.
 set -uo pipefail
+# The script itself arrives on stdin (bash -s): every command that could read stdin gets /dev/null,
+# or it would swallow the rest of the script.
 
 config=/etc/breakground-release.json
 state=/var/lib/breakground-release
@@ -28,11 +30,12 @@ for file in active.json pending.json failed.json; do
 done
 
 section "Checkout ($project)"
-git -C "$project" rev-parse HEAD
-git -C "$project" status --short | head -20
+git -C "$project" rev-parse HEAD 2>&1 < /dev/null | head -1
+git -C "$project" rev-parse --is-bare-repository --git-dir 2>&1 < /dev/null | tr '\n' ' '; echo
 sha256sum "$project/compose.production.yml" "$project/deploy/Caddyfile" "$project/deploy/limit-db-roles.sql" 2>/dev/null
 
 compose=(docker compose --project-directory "$project" --env-file "$project/.env" -f "$project/compose.production.yml")
+cexec() { "${compose[@]}" exec -T "$@" < /dev/null; }
 
 section "Running containers and images"
 "${compose[@]}" ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
@@ -58,12 +61,12 @@ stat -c '%a %U:%G %n' "$project/.env"
 awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/ { name = $1; value = substr($0, length($1) + 2); print name, (value == "" ? "empty" : "set") }' "$project/.env" | sort
 
 section "Gateway (Caddy) configuration"
-"${compose[@]}" exec -T gateway caddy version
-"${compose[@]}" exec -T gateway sh -c 'sha256sum /etc/caddy/Caddyfile'
-"${compose[@]}" exec -T gateway caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 | tail -1
+cexec gateway caddy version
+cexec gateway sh -c 'sha256sum /etc/caddy/Caddyfile'
+cexec gateway caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 | tail -1
 
 section "PostgreSQL"
-psql=("${compose[@]}" exec -T postgres psql -X -U breakground -d breakground -At)
+psql=(cexec postgres psql -X -U breakground -d breakground -At)
 "${psql[@]}" -c 'select version()'
 "${psql[@]}" -c "select 'database size', pg_size_pretty(pg_database_size('breakground'))"
 "${psql[@]}" -c "select 'flyway max', max(version::int) from flyway_schema_history where success"
@@ -78,7 +81,7 @@ section "Backups"
 backup=$(python3 -c 'import json; print(json.load(open("'"$config"'")).get("backup_file", ""))')
 if [[ -n "$backup" && -f "$backup" ]]; then
   stat -c '%y %s bytes %a %U %n' "$backup"
-  pg_restore --list "$backup" >/dev/null 2>&1 && echo "pg_restore --list: ok" || echo "pg_restore --list: FAILED or pg_restore missing"
+  "${compose[@]}" exec -T postgres pg_restore --list < "$backup" > /dev/null 2>&1 && echo "pg_restore --list: ok" || echo "pg_restore --list: FAILED"
 fi
 ls -la "$(dirname "${backup:-/nonexistent/x}")" 2>/dev/null | tail -10
 systemctl list-timers --all 2>/dev/null | grep -iE 'backup|breakground|pg_dump' || echo "no backup timer found"
