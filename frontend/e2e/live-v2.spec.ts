@@ -29,6 +29,27 @@ function catalogSql(sql: string) {
 }
 const airportScene = '[data-scene="airport"][data-rendered]';
 
+/**
+ * Fails the account check (GET /api/auth/me) only when `answer` is called. What the page shows before
+ * then cannot depend on that answer, however long a slow runner takes to switch the 3D scene (hosted
+ * CI froze the page about 5 s there), so callers wait with the scene budget. The client gives up on a
+ * request after 10 s; `gaveUp` tells whether it did, which a screen waiting for the check would need.
+ */
+async function failAccountCheckLater(page: Page) {
+  let answer!: () => void;
+  const answered = new Promise<void>(resolve => { answer = resolve; });
+  let gaveUp = false;
+  page.on('requestfailed', request => {
+    if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/auth/me') gaveUp = true;
+  });
+  await page.route('**/api/auth/me', async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    await answered;
+    await route.fulfill({status: 503, json: {code: 'INTERNAL_ERROR'}}).catch(() => undefined);
+  });
+  return {answer, gaveUp: () => gaveUp};
+}
+
 async function openAirport(page: Page) {
   await page.goto('/');
   await expect(page.locator(airportScene)).toBeVisible({timeout: 45_000});
@@ -511,20 +532,27 @@ test.describe('development server, member through the development login', () => 
     await nickname.getByLabel('닉네임').fill('로그아웃 검증');
     await nickname.getByRole('button', {name: '저장'}).click();
     await departForMemberDestination(page);
-    await page.route('**/api/auth/me', route => route.request().method() === 'GET'
-      ? route.fulfill({status: 503, json: {code: 'INTERNAL_ERROR'}}) : route.continue());
-    // A slow trip lookup: the member's key must not wait for the server to refuse the guest.
-    await page.route('**/api/travel/sessions/*', async route => {
-      if (route.request().method() === 'GET') await new Promise(resolve => setTimeout(resolve, 5_000));
-      await route.continue().catch(() => undefined);
+    const accountCheck = await failAccountCheckLater(page);
+    // The member's trip key goes at logout without asking the server to refuse the guest: a trip
+    // lookup is never answered, and none may be sent.
+    let tripLookups = 0;
+    await page.route('**/api/travel/sessions/*', route => {
+      if (route.request().method() === 'GET') tripLookups++;
+      else return route.continue();
     });
     await page.getByRole('button', {name: '설정'}).click();
     await page.getByRole('button', {name: '내 계정'}).click();
     await page.getByRole('button', {name: '로그아웃'}).click();
-    await expect(page.getByRole('button', {name: '로그인', exact: true})).toBeVisible({timeout: 6_000});
-    await expect(page.locator(airportScene)).toBeVisible();
+    await expect(page.getByRole('button', {name: '로그인', exact: true})).toBeVisible({timeout: 30_000});
+    expect(accountCheck.gaveUp(), 'the guest screen waited for the account check').toBe(false);
+    await expect(page.locator(airportScene)).toBeVisible({timeout: 30_000});
     await expect(page.getByRole('textbox', {name: '이곳에 남기고 싶은 이야기'})).toHaveCount(0);
     expect(await storedTrip(page)).toBeNull();
+    accountCheck.answer();
+    await expect(page.locator('.travel-notice.error')).toBeVisible();
+    await expect(page.getByRole('button', {name: '로그인', exact: true})).toBeVisible();
+    expect(await storedTrip(page)).toBeNull();
+    expect(tripLookups).toBe(0);
   });
 
   test('탈퇴 확인을 열어 둔 탭에서 다른 계정으로 바뀌면 삭제하지 않는다', async ({page}) => {
@@ -588,15 +616,16 @@ test.describe('development server, member through the development login', () => 
     catalogSql("UPDATE destination SET access_level = 'MEMBER' WHERE slug = 'quy-nhon'");
     try {
       // The account check fails after the logout; the scene must not depend on it.
-      await page.route('**/api/auth/me', route => route.request().method() === 'GET'
-        ? route.fulfill({status: 503, json: {code: 'INTERNAL_ERROR'}}) : route.continue());
+      const accountCheck = await failAccountCheckLater(page);
       await page.getByRole('button', {name: '설정'}).click();
       await page.getByRole('button', {name: '내 계정'}).click();
       await page.getByRole('button', {name: '로그아웃'}).click();
-      await expect(page.getByRole('button', {name: '로그인', exact: true})).toBeVisible({timeout: 6_000});
+      await expect(page.getByRole('button', {name: '로그인', exact: true})).toBeVisible({timeout: 30_000});
+      expect(accountCheck.gaveUp(), 'the guest screen waited for the account check').toBe(false);
       await expect(page.locator(airportScene)).toBeVisible({timeout: 30_000});
       await expect(page.getByRole('textbox', {name: '이곳에 남기고 싶은 이야기'})).toHaveCount(0);
       expect(await storedTrip(page)).toBeNull();
+      accountCheck.answer();
       const quyNhon = page.locator('.airport-board li').filter({hasText: '꾸이년'});
       await expect(quyNhon).toHaveAttribute('data-ready', 'false');
       await expect(quyNhon).toContainText('회원 전용');
