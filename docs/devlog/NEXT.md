@@ -5,12 +5,15 @@
 
 ## 다음 시작 지점 (2026-12-09 V2 운영 전환 직전)
 
-출시 후보 앱 코드는 `b8c268e`이고, PR #34(`v2/integration` → `main`)의 CI는 통과했다. 운영은 바뀌지 않았다(`a903fe5`). 자동 배포는 꺼져 있다(`LIGHTSAIL_AUTO_DEPLOY=false`). 절차는 [RELEASE_CHECKLIST.md](../v2/RELEASE_CHECKLIST.md), 오늘 기록은 [261209.md](261209.md)에 있다.
+출시 후보 앱 코드는 `b8c268e`이고, PR #34는 `main` `6dc32f7`로 병합됐다. 운영은 바뀌지 않았다(`a903fe5`). 자동 배포는 꺼져 있다(`LIGHTSAIL_AUTO_DEPLOY=false`). 절차는 [RELEASE_CHECKLIST.md](../v2/RELEASE_CHECKLIST.md), 오늘 기록은 [261209.md](261209.md)에 있다.
 
 순서(각 단계는 사용자 승인 뒤):
 
-1. **병합 방법 결정.** 저장소는 squash 병합만 허용한다. 승인받은 merge commit 병합은 실패했다. 권장은 squash다. 저장소 관례이고 내용이 같으며, 문서가 가리키는 `b8c268e` 등은 `v2/integration` 이력에 남는다. 로컬에만 있는 문서 커밋(개인정보 현황, devlog)을 병합 전에 PR에 넣을지도 정한다. 넣으면 CI를 다시 기다린다(약 25분).
-2. **병합 후 확인.** `main` CI → `Release images` 성공. frontend·backend 이미지 digest를 적고, revision 라벨이 병합 SHA인지 확인한다. 배포 워크플로는 `skipped`여야 한다.
+1. **병합 완료.** `main` `6dc32f7`(PR #34, squash). Release images 성공(3차 실행). 배포 워크플로는 `skipped`다.
+2. **전환할 이미지** (revision 라벨 `6dc32f7`)
+   - frontend `ghcr.io/inryeolchoi/breakdown-frontend@sha256:bb365dea8c6d01ca97ea289cc52d1e28cac7f63c6cdb5222283023a6d419e309`
+   - backend `ghcr.io/inryeolchoi/breakdown-backend@sha256:4d0c67c06ad574a1039aca618d4e2567c39a41c078c01f4a083196ac33d524c9`
+   - 체크리스트의 `SHA`는 `6dc32f7bd32d908d082db4244711b3cd06479356`이다.
 3. **사용자 작업**
    - 운영 `.env`에 `BREAKDOZE_PUBLIC_URL`, Google client ID·secret을 넣는다. 값은 채팅에 붙이지 않는다.
    - 정기 백업 설치를 승인한다. 잠금 없는 root 셸에서 설치한다.
