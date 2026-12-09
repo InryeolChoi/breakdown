@@ -55,7 +55,7 @@ export P STATE; R="bash /root/release-state.sh"
 이 항목들은 권한이나 결정이 필요해 에이전트가 대신하지 않는다.
 
 - [x] Google Cloud에서 OAuth 클라이언트를 만든다. 승인된 리디렉션 URI는 `https://breakdoze.com/api/login/oauth2/code/google` 하나다. (2026-12-08 완료, 테스트 상태)
-- [ ] 운영 `.env`에 `BREAKDOZE_PUBLIC_URL=https://breakdoze.com`, `BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID`, `BREAKDOZE_OAUTH_GOOGLE_CLIENT_SECRET`을 넣는다. Apple 변수는 비워 둔다. `BREAKDOZE_OAUTH_PROVIDERS`는 넣지 않는다(기본 `google`).
+- [x] 운영 `.env`에 `BREAKDOZE_PUBLIC_URL=https://breakdoze.com`, `BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID`, `BREAKDOZE_OAUTH_GOOGLE_CLIENT_SECRET`을 넣는다. Apple 변수는 비워 둔다. `BREAKDOZE_OAUTH_PROVIDERS`는 넣지 않는다(기본 `google`). (2026-12-09 사용자 입력. 이름·형식만 확인: 세 변수 set, 공개 URL `https://breakdoze.com`, client ID 형식 정상, 공백·따옴표·중복 없음, 0600, `6dc32f7`의 compose `config` 통과)
 - [x] `aws login`(MFA) 뒤 `scripts/inspect-production.sh`로 운영 스냅숏을 받는다. 결과는 커밋하지 않는다. (2026-12-08 완료)
 - [ ] 개인정보처리방침을 공개하고 Google 브랜딩에 링크를 넣는다. 그 뒤 Google 앱을 프로덕션으로 게시한다(마지막 검증 뒤).
 - [x] 저장소 변수 `LIGHTSAIL_AUTO_DEPLOY`를 `false`로 바꾼다. (2026-12-08 15:06 UTC 완료, 다시 조회해 `false` 확인) 다시 켜는 것은 V2 배포 구조와 자동 배포의 호환성을 확인한 뒤 따로 정한다.
@@ -65,7 +65,7 @@ export P STATE; R="bash /root/release-state.sh"
 - [ ] 방이 닫힌 시간대를 정하고, 전환·롤백·복구 실행을 승인한다.
 - [ ] 실제 Google 로그인 왕복과 휴대전화(iOS Safari, Android Chrome) 확인을 한다. 개발 로그인 테스트는 이것을 대신하지 않는다.
 
-## 정기 백업 설치 (별도 승인)
+## 정기 백업 설치 (2026-12-09 설치 완료)
 
 `main` 병합 뒤, 전환 전에 한 번 설치한다. 설치할 파일은 운영의 릴리스 이력(`main`)에서 꺼내므로 병합 전에는 설치할 수 없다. [셸 준비](#셸-준비)처럼 root 셸을 열고 변수 설정, fetch, merge-base 확인까지 한다. **잠금(`exec 9>>…; flock`)은 잡지 않는다.** 서비스가 스스로 잠금을 잡기 때문이다. 잠금을 쥔 셸에서 `systemctl start`를 하면 서비스가 30분 기다린 뒤 실패한다.
 
@@ -92,9 +92,11 @@ systemctl enable --now breakground-backup.timer
 systemctl list-timers breakground-backup.timer
 ```
 
-- [ ] 저널에 `wrote …/breakground-<시각>.dump (… bytes, pg_restore --list ok)`가 있다. `pre-ssh-release.dump`가 그 파일과 같은 inode다(`ls -li`). 처음 실행했다면 `pre-ssh-release.dump.previous.<시각>`도 있다. 모든 파일이 `-rw------- root`다.
-- [ ] `list-timers`의 다음 실행이 다음 19:00 UTC다.
-- [ ] 확인 방법: `systemctl status breakground-backup.service`와 `ls -l $B`. 실패를 알리는 별도 알림은 없다. 백업이 24시간 넘게 갱신되지 않으면 자동 배포가 "A backup created within the last 24 hours is required"로 멈추는 것이 간접 신호다.
+- [x] 저널에 `wrote …/breakground-<시각>.dump (… bytes, pg_restore --list ok)`가 있다. `pre-ssh-release.dump`가 그 파일과 같은 inode다(`ls -li`). 처음 실행했다면 `pre-ssh-release.dump.previous.<시각>`도 있다. 모든 파일이 `-rw------- root`다.
+- [x] `list-timers`의 다음 실행이 다음 19:00 UTC다.
+- [x] 확인 방법: `systemctl status breakground-backup.service`와 `ls -l $B`. 실패를 알리는 별도 알림은 없다. 백업이 24시간 넘게 갱신되지 않으면 자동 배포가 "A backup created within the last 24 hours is required"로 멈추는 것이 간접 신호다.
+
+설치 결과(2026-12-09, `6dc32f7`에서 꺼냄): 설치 파일 해시가 저장소와 같다. `systemd-analyze verify` 통과. 첫 실행 `Result=success`, `breakground-20261209T134257Z.dump`(16,912바이트, 0.7초), `pre-ssh-release.dump`와 같은 inode. 기존 파일은 `pre-ssh-release.dump.previous.20261209T134257Z`로 보존됐다(12-02의 `.previous.20261202T111142Z`도 남아 있다). 다음 실행은 2026-12-09 19:00 UTC. 실제 복원: 같은 호스트의 임시 `postgres:17` 컨테이너(`--network none`, 256MB, 끝나고 삭제)에 운영의 두 역할 이름을 `NOLOGIN`으로 만든 뒤 `pg_restore --exit-on-error`로 복원했다. 테이블별 행 수와 Flyway `11/11`이 운영 DB와 같았다. 역할 없이 복원하면 `GRANT … TO breakground_app`에서 멈추는데, 운영 클러스터에는 그 역할이 있다.
 
 ## 0. 사전 점검
 
