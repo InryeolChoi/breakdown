@@ -101,6 +101,9 @@ LIVE_DEVELOPMENT_BROWSER = (
 MOCK_BROWSER = (
     "public travel reaches Quy Nhon and returns to the airport",
     "a cancelled flight reaches the room and returns to the airport",
+    "the first roll asks the age question once and an under-14 answer does not roll",
+    "login asks the age question first and links the terms and the privacy policy",
+    "the airport describes the service and links the terms and the privacy policy",
 )
 
 mode, *paths = sys.argv[1:]
