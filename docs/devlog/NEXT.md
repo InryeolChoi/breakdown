@@ -3,6 +3,21 @@
 작업을 이어받을 때(Claude든 Codex든) 이 파일부터 확인한다.
 자세한 논의/이유는 `docs/devlog/<날짜>.md`를 참고한다.
 
+## 다음 시작 지점 (2026-12-10 처리방침·약관 반영, 전환 전)
+
+`v2/integration`에 `/privacy`, `/terms`, 공항 소개와 링크, 1회 연령 확인을 넣었다. 호스티드 CI는 통과했다. main에는 아직 없다. 운영은 `a903fe5`이고 자동 배포는 꺼져 있다. 자세한 기록은 [261210.md](261210.md)와 [POLICY_REVIEW.md](../v2/legal/POLICY_REVIEW.md)에 있다.
+
+순서(각 단계는 사용자 승인 뒤):
+
+1. 페이지 문구와 연령 확인 화면을 검토한다. POLICY_REVIEW 6절의 법률 판단 사항을 정한다.
+2. main 병합(B안) → Release images → 새 digest를 기록한다. 12-09에 적은 `6dc32f7` 이미지는 쓰지 않는다.
+3. 새 SHA로 V2 전환(RELEASE_CHECKLIST 0–7단계). V1 방이 닫힌 시간에 한다. HTTPS에서 `/privacy`, `/terms`, 연령 확인을 확인한다.
+4. 일반 공개 전
+   - 시행일 확정(`frontend/components/legal/site.ts`의 `effectiveDate`, 초안의 `【미정】`)
+   - 수동 백업 2개 처리
+   - AWS 계약 주체 확인
+   - Google 브랜딩 등록, Search Console 도메인 확인, 앱 게시
+
 ## 다음 시작 지점 (2026-12-09 V2 운영 전환 직전)
 
 출시 후보 앱 코드는 `b8c268e`이고, PR #34는 `main` `6dc32f7`로 병합됐다. 운영은 바뀌지 않았다(`a903fe5`). 자동 배포는 꺼져 있다(`LIGHTSAIL_AUTO_DEPLOY=false`). 절차는 [RELEASE_CHECKLIST.md](../v2/RELEASE_CHECKLIST.md), 오늘 기록은 [261209.md](261209.md)에 있다.
