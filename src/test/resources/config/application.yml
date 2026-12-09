@@ -1,3 +1,8 @@
+# 테스트 컨텍스트가 여러 개 캐시되어도 PostgreSQL 기본 연결 한도(100)를 넘지 않게 컨텍스트당 풀을 줄인다.
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 4
 # 통합 테스트는 고정 시계를 쓰므로 토큰이 다시 차지 않는다. 기존 테스트가 한도에 걸리지 않게 넉넉히 둔다.
 rate-limit:
   session-issue:
@@ -13,3 +18,22 @@ rate-limit:
     capacity: 100000
     window: 10m
   room-connections: 100000
+breakdoze:
+  auth:
+    public-url: http://127.0.0.1:13000
+    dev-login-enabled: true
+  travel:
+    # 테스트 중 스케줄러가 고정 시계로 세션을 정리하지 않게 한다.
+    cleanup-interval-ms: 3600000
+    roll-limit:
+      capacity: 100000
+      window: 1m
+    guest-roll-ip-limit:
+      capacity: 100000
+      window: 1m
+  bubble:
+    cleanup-interval-ms: 3600000
+    # 모든 MockMvc 요청이 127.0.0.1이라 IP 한도만 넓힌다. 회원·신고자별 한도는 운영값으로 검증한다.
+    guest-report-ip-limit:
+      capacity: 100000
+      window: 10m

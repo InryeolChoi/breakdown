@@ -4,21 +4,51 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, 'codex/**']
+    branches: [main, 'codex/**', 'v2/**']
 
 permissions:
   contents: read
 
 jobs:
+  frontend_mock:
+    name: Frontend on the mock API
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+      - name: Install Chromium for the browser suite
+        working-directory: frontend
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Type-check, unit-test and exercise a mock production build
+        run: bash scripts/ci-frontend-mock.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: frontend-mock-results
+          path: |
+            build/ci-mock/
+            frontend/test-results/
+          retention-days: 7
+
   tests:
-    name: Spring, PostgreSQL, frontend and browser
+    # The pre-release gate: everything below runs against the real backend, not the mock.
+    name: Spring, PostgreSQL and the real V1/V2 API in the browser
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_DB: breakground
+          POSTGRES_DB: breakground_spring_it
           POSTGRES_USER: breakground
           POSTGRES_PASSWORD: breakground
         ports: ['5432:5432']
@@ -43,18 +73,16 @@ jobs:
         run: |
           bash -n scripts/deploy-lightsail-ssh.sh
           python3 -B scripts/test-deploy-verified-release.py
-      - name: Run all Spring tests against PostgreSQL
+      - name: Run all Spring tests against a disposable PostgreSQL database
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5432/breakground_spring_it
         run: ./gradlew --no-daemon test --rerun-tasks
       - name: Install frontend dependencies
         run: npm --prefix frontend ci
-      - name: Build and type-check frontend
-        run: |
-          npm --prefix frontend run build
-          npm --prefix frontend run typecheck
       - name: Install Chromium for the browser suite
         working-directory: frontend
         run: npx --no-install playwright install --with-deps chromium
-      - name: Exercise the live stack and assert test counts
+      - name: Migrate a fresh database, start Spring and exercise the live stack
         run: bash scripts/ci-live.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
@@ -138,14 +166,15 @@ jobs:
   required:
     name: Required CI
     runs-on: ubuntu-24.04
-    needs: [tests, scan, image_scan]
+    needs: [frontend_mock, tests, scan, image_scan]
     if: ${{ always() }}
     steps:
       - name: Require every mandatory job to succeed
         env:
+          MOCK: ${{ needs.frontend_mock.result }}
           TESTS: ${{ needs.tests.result }}
           SCAN: ${{ needs.scan.result }}
           IMAGES: ${{ needs.image_scan.result }}
         run: |
-          printf 'Required checks: tests=%s scan=%s images=%s\n' "$TESTS" "$SCAN" "$IMAGES"
-          test "$TESTS" = success && test "$SCAN" = success && test "$IMAGES" = success
+          printf 'Required checks: mock=%s tests=%s scan=%s images=%s\n' "$MOCK" "$TESTS" "$SCAN" "$IMAGES"
+          test "$MOCK" = success && test "$TESTS" = success && test "$SCAN" = success && test "$IMAGES" = success

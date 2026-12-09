@@ -3,6 +3,7 @@ package com.breakground.anonymoususer;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -20,7 +21,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+// 컨트롤러 단위 검증이다. 실제 보안 체인이 V1 경로를 그대로 통과시키는지는 V2SecurityTest가 전체 컨텍스트로 확인한다.
 @WebMvcTest(AnonymousUserController.class)
+@AutoConfigureMockMvc(addFilters = false)
 class AnonymousUserControllerTest {
     @Autowired
     private MockMvc mockMvc;

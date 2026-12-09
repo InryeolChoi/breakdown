@@ -1,5 +1,7 @@
 # Breakdoze V2 API 계약 검토
 
+> 2026-12-07: 이 검토는 `v2/backend`의 확정 계약 `docs/v2/API_CONTRACT.md`(`51abe52`)로 대체됐다. 프런트 연동 결과는 [핸드오프](PHASE_1_HANDOFF.md#실제-백엔드-연동-2026-12-07)에 있다.
+
 2026-12-03. 프런트 [API 계약 초안](../../API_CONTRACT.md)과 [Phase 1 Mock](../../frontend/components/travel/mock-api.ts)을 백엔드 `v2/backend` 커밋 `d36301ae675260ccf7893d77f253e1f02be43a44`의 문서 다섯 개와 읽기 전용으로 비교했다. 백엔드 경로는 해당 커밋의 `docs/v2/` 기준이다. 백엔드 제안은 합의 전이며, 아래 연동안은 사용자 피드백과 양측 확인을 위한 초안이다.
 
 ## 1. 이미 일치하는 요구사항
@@ -51,6 +53,8 @@
 | `stay-home` | `stay-home` | PUBLIC · null | `scenes/room.ts`, 기존 메일비행기 |
 
 일본과 알프스의 표시명이 프런트의 ‘일본 산속의 눈 내리는 온천’, ‘알프스 산맥을 달리는 열차’와 백엔드 시드의 ‘일본 산속 온천’, ‘알프스 열차’로 다르다. 연동 전에 표시명과 항공권 코드 출처를 맞춘다. 현재 앱은 정상 결과를 해변으로 여는 두 목적지 분기다. 후속 연동 시 안정된 `sceneKey`로 로컬 로더를 찾고 에셋 버전을 별도로 관리한다. 로더가 없는 곳은 출시·추첨 전에 비활성 상태로 맞춘다.
+
+2026-12-06 기준 표의 4·6면은 프런트에서 `greek-island`·`morocco-desert`로 바뀌었다. 위 표는 12-03 비교 당시 값이다. 현재 시드와의 차이와 백엔드 확인 항목은 [백엔드 통합 인수인계](PHASE_1_HANDOFF.md#백엔드-통합-인수인계-2026-12-06)에 있다. 프런트는 서버가 준 여행지 중 이 빌드에 장면이 있는 곳만 연다(`playableDestination`).
 
 2026-12-05 프런트 카탈로그에서 `alps-train`을 `greek-island`(코드 `JTR`)로 바꾸고 `china-teahouse`를 뺐다. 같은 날 `morocco-desert`(코드 `ERH`)를 더했다. 백엔드 시드는 아직 `alps-train`·`china-teahouse`다. 연동 전에 시드의 slug, 표시명과 면 번호(4, 6)를 맞춰야 한다. 백엔드는 이 작업에서 건드리지 않았다. [카탈로그](../../frontend/components/travel/catalog.ts) · [장면 로더](../../frontend/components/travel/WorldView.tsx)
 

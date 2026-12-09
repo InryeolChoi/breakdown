@@ -16,6 +16,7 @@ scratch="$(mktemp -d)"
 project="breakground-rehearsal-$(basename "$scratch" | tr '[:upper:].' '[:lower:]-')"
 export BREAKGROUND_SITE=localhost BREAKGROUND_TLS='tls internal'
 export BREAKGROUND_PUBLIC_SITE=breakdoze.localhost
+export BREAKDOZE_PUBLIC_URL="https://localhost:${REHEARSAL_HTTPS_PORT:-19443}"
 export BREAKGROUND_BIND_IP=127.0.0.1
 export BREAKGROUND_HTTP_PORT=${REHEARSAL_HTTP_PORT:-19080}
 export BREAKGROUND_HTTPS_PORT=${REHEARSAL_HTTPS_PORT:-19443}

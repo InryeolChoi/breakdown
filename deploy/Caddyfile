@@ -19,13 +19,43 @@
 		Referrer-Policy strict-origin-when-cross-origin
 	}
 
+	# Paths are matched after handle_path strips /api. Anything not listed is 404, including
+	# auth/dev-login and /actuator. V2 paths are limited by method as well (API contract section 9).
 	handle_path /api/* {
-		@unknown not path_regexp ^/(anonymoususer|rooms|rooms/[0-9]+/(messages|reports))$
-		respond @unknown 404
 		request_body {
 			max_size 16KB
 		}
-		reverse_proxy backend:8080
+		# V1 chat, unchanged.
+		@v1 path_regexp v1 ^/(anonymoususer|rooms|rooms/[0-9]+/(messages|reports))$
+		# Social login only for the providers the backend is configured with: "google", or "google|apple".
+		@v2_read {
+			method GET
+			path_regexp v2_read ^/(auth/me|destinations|destinations/[a-z0-9-]+|destinations/[a-z0-9-]+/bubbles|travel/sessions/[0-9a-fA-F-]{36}|oauth2/authorization/({$BREAKDOZE_OAUTH_PROVIDERS:google})|login/oauth2/code/({$BREAKDOZE_OAUTH_PROVIDERS:google}))$
+		}
+		# Apple returns with a form POST (response_mode=form_post).
+		@v2_write {
+			method POST
+			path_regexp v2_write ^/(auth/logout|travel/roll|travel/sessions/[0-9a-fA-F-]{36}/end|destinations/[a-z0-9-]+/bubbles|bubbles/[0-9a-fA-F-]{36}/reports|login/oauth2/code/apple)$
+		}
+		@v2_account {
+			method PATCH DELETE
+			path /auth/me
+		}
+		handle @v1 {
+			reverse_proxy backend:8080
+		}
+		handle @v2_read {
+			reverse_proxy backend:8080
+		}
+		handle @v2_write {
+			reverse_proxy backend:8080
+		}
+		handle @v2_account {
+			reverse_proxy backend:8080
+		}
+		handle {
+			respond 404
+		}
 	}
 
 	handle /ws/rooms/* {

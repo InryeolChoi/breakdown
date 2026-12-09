@@ -1,5 +1,7 @@
 # Breakdoze V2 여행 API 계약 초안
 
+> 2026-12-07: 이 초안은 `v2/backend`의 확정 계약 `docs/v2/API_CONTRACT.md`(`51abe52`)로 대체됐다. 프런트는 `frontend/components/travel/http-api.ts`로 그 계약을 따른다. 아래는 Phase 1 Mock의 기록이다.
+
 Phase 1의 `frontend/components/travel/mock-api.ts`는 아래 작업을 클라이언트 메서드로 제공한다. Mock 호출은 HTTP 요청을 보내지 않는다. 닉네임, 여행 세션, 비눗방울과 신고 상태는 브라우저 저장소에 둔다. 실제 백엔드 연동 전에 요청·응답 및 권한을 양쪽에서 합의한다.
 
 ## 요청과 응답

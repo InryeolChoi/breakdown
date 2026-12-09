@@ -1,6 +1,26 @@
 # 히든라운지 Breakdoze V2 프런트엔드
 
-`/`에서 3D 공항을 연다. 주사위를 던지고 항공권을 받은 뒤 꾸이년 해변이나 내 방을 방문할 수 있다. 여행 체험에는 Spring과 PostgreSQL이 필요하지 않다.
+`/`에서 3D 공항을 연다. 주사위를 던지고 항공권을 받은 뒤 여행지나 내 방을 방문할 수 있다.
+
+## 여행 API 선택 (Mock · 실제 V2 API)
+
+여행·계정·비눗방울 요청은 빌드할 때 정한 구현 하나로만 보낸다. 실행 중에 한쪽이 실패해도 다른 쪽으로 바꾸지 않는다.
+
+| `NEXT_PUBLIC_TRAVEL_API` | 동작 |
+| --- | --- |
+| 지정 안 함 | 개발 서버(`npm run dev`)는 `mock`, 프로덕션 빌드(`npm run build`)는 `http` |
+| `mock` | 브라우저 Mock(`components/travel/mock-api.ts`). Spring·DB 없이 장면과 흐름을 확인한다. `?previewTrip=`과 닉네임 체험 계정은 이 모드에서만 동작한다. |
+| `http` | V2 Spring API(`components/travel/http-api.ts`). 같은 출처의 `/api`로 보내며 쿠키·CSRF·`Idempotency-Key`를 계약대로 쓴다. |
+
+다른 값이면 빌드가 실패한다. 계약은 `v2/backend`의 `docs/v2/API_CONTRACT.md`다.
+
+실제 백엔드로 개발하려면 백엔드를 개발 로그인과 함께 띄운다(`BREAKDOZE_DEV_LOGIN_ENABLED=true ./gradlew bootRun`, 포트 8080).
+
+```sh
+PORT=13000 BACKEND_URL=http://127.0.0.1:8080 NEXT_PUBLIC_TRAVEL_API=http NEXT_PUBLIC_DEV_LOGIN=true npm run dev
+```
+
+`NEXT_PUBLIC_DEV_LOGIN=true`는 개발 빌드에서만 로그인 창에 **개발용 로그인**을 보여 준다. 프로덕션 빌드에는 이 요청 경로가 들어가지 않는다. 소셜 로그인 버튼은 서버의 `loginProviders`에 있는 제공자만 보인다.
 
 ## 로컬 여행 시작
 
@@ -35,6 +55,15 @@ PORT=13000 npm run dev
 HTTP `/api/*`와 `/ws/rooms/*`는 Node 개발 게이트웨이를 통해 Spring으로 전달한다. Host·Origin을 함께 유지해 브라우저와 Spring 사이에 동일 출처 조건을 만든다. Spring의 WebSocket 허용 출처를 wildcard로 바꾸지 않는다. Next rewrite만으로 WS 중계를 가정하지 않았다. 이 custom server는 로컬 검증용이며 운영 프록시·HTTPS 구조를 확정하지 않는다.
 
 ## 검증
+
+실제 V2 API 브라우저 시나리오(`e2e/live-v2.spec.ts`)는 `LIVE_V2`가 있을 때만 실행한다. 백엔드는 운영과 분리된 `*_it` 데이터베이스를 쓰고, 개발 로그인을 켜고, 결항 확률을 1/2로 둔다(`--breakdoze.travel.cancellation-one-in=2`). 권한 회수 시나리오는 그 데이터베이스의 `destination` 행을 잠깐 바꿨다가 되돌린다.
+
+```sh
+# 프로덕션 빌드(NEXT_PUBLIC_TRAVEL_API 미지정 → http): 비회원·오류 시나리오
+LIVE_V2=production LIVE_V2_DB=breakdoze_v2_fe_it COMPARE_URL=http://127.0.0.1:13100 npx playwright test live-v2.spec.ts
+# NEXT_PUBLIC_TRAVEL_API=http NEXT_PUBLIC_DEV_LOGIN=true 개발 서버: 회원 시나리오
+LIVE_V2=development LIVE_V2_DB=breakdoze_v2_fe_it COMPARE_URL=http://127.0.0.1:13101 npx playwright test live-v2.spec.ts
+```
 
 ```sh
 npm test

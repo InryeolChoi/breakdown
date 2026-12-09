@@ -1,0 +1,13 @@
+# Installed as /etc/systemd/system/breakground-backup.timer, then: systemctl enable --now breakground-backup.timer
+[Unit]
+Description=Daily Breakdoze PostgreSQL backup at 04:00 KST
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 Asia/Seoul
+# A run missed while the instance was off happens at the next boot.
+Persistent=true
+AccuracySec=1min
+Unit=breakground-backup.service
+
+[Install]
+WantedBy=timers.target

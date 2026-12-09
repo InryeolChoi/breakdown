@@ -3,6 +3,35 @@
 작업을 이어받을 때(Claude든 Codex든) 이 파일부터 확인한다.
 자세한 논의/이유는 `docs/devlog/<날짜>.md`를 참고한다.
 
+## 다음 시작 지점 (2026-12-09 V2 운영 전환 직전)
+
+출시 후보 앱 코드는 `b8c268e`이고, PR #34(`v2/integration` → `main`)의 CI는 통과했다. 운영은 바뀌지 않았다(`a903fe5`). 자동 배포는 꺼져 있다(`LIGHTSAIL_AUTO_DEPLOY=false`). 절차는 [RELEASE_CHECKLIST.md](../v2/RELEASE_CHECKLIST.md), 오늘 기록은 [261209.md](261209.md)에 있다.
+
+순서(각 단계는 사용자 승인 뒤):
+
+1. **병합 방법 결정.** 저장소는 squash 병합만 허용한다. 승인받은 merge commit 병합은 실패했다. 권장은 squash다. 저장소 관례이고 내용이 같으며, 문서가 가리키는 `b8c268e` 등은 `v2/integration` 이력에 남는다. 로컬에만 있는 문서 커밋(개인정보 현황, devlog)을 병합 전에 PR에 넣을지도 정한다. 넣으면 CI를 다시 기다린다(약 25분).
+2. **병합 후 확인.** `main` CI → `Release images` 성공. frontend·backend 이미지 digest를 적고, revision 라벨이 병합 SHA인지 확인한다. 배포 워크플로는 `skipped`여야 한다.
+3. **사용자 작업**
+   - 운영 `.env`에 `BREAKDOZE_PUBLIC_URL`, Google client ID·secret을 넣는다. 값은 채팅에 붙이지 않는다.
+   - 정기 백업 설치를 승인한다. 잠금 없는 root 셸에서 설치한다.
+   - 방이 닫힌 시간대를 정하고 전환을 승인한다.
+4. **수동 전환(체크리스트 0–7단계).** 잠금을 쥔 root 셸 하나에서 진행한다.
+   - `check a903fe5`. `limit-db-roles.sql`만 없으면 그 파일만 놓는다.
+   - 백업 `--lock-fd 9`
+   - `place-files`
+   - 백엔드와 Flyway V12–V17
+   - Caddy, 프런트
+   - HTTPS 확인
+   - `record` + `check`
+5. **실제 검증.** HTTPS에서 Google 로그인 왕복, iOS Safari·Android Chrome.
+   - Google 앱은 테스트 모드라 등록된 테스트 사용자만 로그인할 수 있다.
+6. **개인정보처리방침.** [PRIVACY_INVENTORY.md](../v2/PRIVACY_INVENTORY.md)를 근거로 운영자가 작성하고 공개한다. 공개 위치(사이트의 페이지인지 외부 문서인지)도 정한다. 사이트 페이지라면 코드 변경이 필요하다. 그다음 Google 브랜딩에 링크를 넣고 앱을 프로덕션으로 게시한다.
+7. **자동 배포 재개는 따로 결정한다.** 자동 배포가 `.env` 이미지 값을 고치지 않는 차이가 남아 있다.
+
+## 다음 시작 지점 (2026-12-06 V2 백엔드 구현)
+
+`v2/backend`에 V2 백엔드를 구현했다. 단일 계약은 [API 계약](../v2/API_CONTRACT.md), 현재 상태와 운영 전 할 일은 [인수인계](../v2/BACKEND_HANDOFF.md)에 있다. 회원은 Google·Apple OAuth 2.0이고 로컬에서는 `BREAKDOZE_DEV_LOGIN_ENABLED=true`의 개발 로그인을 쓴다. 다음은 프런트 HTTP 클라이언트 연동 후 로컬 통합 브라우저 시험, 그다음 OAuth 자격 증명·Caddy·Compose 준비와 HTTPS 스테이징 로그인 확인이다. [작업 기록](261206.md)
+
 ## 다음 시작 지점 (2026-11-22 Lightsail 첫 배포)
 
 서울 Lightsail 2GB에 Compose로 첫 배포했다. 공인 HTTPS 화면·API·쿠키·WSS 인증 거절을 확인했다. 비교한 프런트 파일과 Spring JAR 구성은 로컬 빌드와 일치했다. 11월 23일 우선 작업은 첫 화면과 모바일 채팅 UI를 다듬고, 수정본을 배포해 평일 운영 중인 방에서 실제 휴대폰과 PC로 입장·채팅 왕복·신고까지 확인하는 것이다. GitHub Actions 자동 배포는 후속 작업이다. 11월 23일 00시에 빈도 제한을 운영에 배포했고, AWS 운영을 root에서 MFA가 있는 IAM 사용자로 전환했다. 평일 방에서 메시지 한도(10초에 5개)도 함께 확인한다. [빈도 제한과 운영자 계정](261123.md) [배포 결과와 테스트 버전 완료 기준](261122.md)
