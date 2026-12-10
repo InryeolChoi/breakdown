@@ -12,7 +12,8 @@ import WorldView from './WorldView';
 import TravelBubbles, {TravelDialog} from './TravelBubbles';
 import TimingGame from './TimingGame';
 import {games} from './games';
-import {ageConfirmed, confirmAge} from './age';
+import {ageConfirmed, confirmAge} from '../legal/age';
+import {AgeCheck, LegalNote} from '../legal/AgeCheck';
 import './travel.css';
 
 const PaperPlane = dynamic(() => import('../PaperPlanePrototype'), {
@@ -660,9 +661,9 @@ export default function TravelApp() {
           setNotice('계정이 바뀌어 이전 탈퇴 요청을 취소했어요.');
           void refreshAccount().catch(() => undefined);
         }} onDone={() => leaveAccount('탈퇴했어요. 남긴 비눗방울과 여행 기록을 지웠어요.')}/> :
-      account === 'age' ? <AgeCheck onConfirm={() => { confirmAge(); setAgeOk(true); setAccount(undefined); void roll(); }}/> :
+      account === 'age' ? <AgeCheck formClass="travel-form" primaryClass="travel-primary" secondaryClass="travel-control" onConfirm={() => { confirmAge(); setAgeOk(true); setAccount(undefined); void roll(); }}/> :
       (account === 'signup' || account === 'login') && !(ageOk || ageConfirmed()) ?
-        <AgeCheck onConfirm={() => { confirmAge(); setAgeOk(true); }}/> :
+        <AgeCheck formClass="travel-form" primaryClass="travel-primary" secondaryClass="travel-control" onConfirm={() => { confirmAge(); setAgeOk(true); }}/> :
       (account === 'signup' || account === 'login') && travelApi.demoAccount ?
         <AccountForm mode={account} onDone={async () => { setAccount(undefined); await refreshAccount().catch(() => undefined); }}/> :
       account === 'login' ? <LoginOptions providers={providers} onDone={async newMember => {
@@ -699,24 +700,6 @@ function AccountForm({mode, onDone}: {mode: 'login' | 'signup'; onDone: (member:
     <button className="travel-primary" disabled={!nickname.trim()}>{mode === 'login' ? '체험 로그인' : '체험 회원으로 시작'}</button>
     <LegalNote/>
   </form>;
-}
-
-/** Links to the terms and the privacy policy; they open in a new tab so the trip on screen stays. */
-function LegalNote({prefix = '계속하면'}: {prefix?: string}) {
-  return <p className="legal-note">{prefix} <a href="/terms" target="_blank" rel="noopener">이용약관</a>에 동의하고{' '}
-    <a href="/privacy" target="_blank" rel="noopener">개인정보 처리방침</a>을 확인한 것으로 봅니다.</p>;
-}
-
-/** The one-time self-declaration that the user is 14 or older (terms article 4). */
-function AgeCheck({onConfirm}: {onConfirm: () => void}) {
-  const [under, setUnder] = useState(false);
-  return <div className="travel-form">
-    <p>히든라운지는 만 14세 이상만 이용할 수 있어요.</p>
-    {under ? <p role="alert">만 14세 미만은 이용할 수 없어요.</p> : <>
-      <button className="travel-primary" onClick={onConfirm}>만 14세 이상이에요</button>
-      <button className="travel-control" onClick={() => setUnder(true)}>만 14세 미만이에요</button></>}
-    <LegalNote prefix="만 14세 이상을 선택하면"/>
-  </div>;
 }
 
 /** Social login buttons for the providers the server has configured, and the development login when built in. */

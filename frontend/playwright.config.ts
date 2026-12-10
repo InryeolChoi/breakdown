@@ -8,7 +8,7 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL,
-    // Scenarios start in a browser that has already said it is 14 or older (components/travel/age.ts);
+    // Scenarios start in a browser that has already said it is 14 or older (components/legal/age.ts);
     // the age question itself is tested from an empty browser in production-travel.spec.ts.
     storageState: {cookies: [], origins: [{origin: new URL(baseURL).origin, localStorage: [{name: 'breakdoze-age-confirmed', value: 'true'}]}]},
     trace: 'retain-on-failure',

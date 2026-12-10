@@ -984,3 +984,16 @@ html:has(.minimal)::view-transition-new(root) { animation: none; }
     text-align: center;
   }
 }
+
+/* Terms and privacy links, and the one-time age question before entering a chat room (terms article 4). */
+.cafe-header>nav:first-of-type{margin-left:auto}
+.cafe-header .cafe-legal{font-size:11px;gap:14px}
+.minimal .cafe-header .cafe-legal a{color:var(--m-soft)}
+.age-dialog .age-check{display:grid;gap:10px}
+.age-dialog .age-check>p{font-size:14px;color:inherit;margin:0 0 4px}
+.age-dialog .age-check>p[role=alert]{color:#8a3b2a}
+.age-dialog .age-under,.age-dialog .age-close{min-height:44px;border:1px solid #b4bea9;background:transparent;border-radius:4px;padding:10px 15px;font-size:13px;color:inherit}
+.age-dialog .age-close{margin-top:12px;width:100%}
+.age-dialog .legal-note{font-size:11px;line-height:1.6;margin:6px 0 0}
+.age-dialog .legal-note a,.age-dialog .legal-note a:visited{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.minimal .age-dialog .age-under,.minimal .age-dialog .age-close{border-color:var(--m-line)}

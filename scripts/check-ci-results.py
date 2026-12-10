@@ -65,6 +65,7 @@ V1_BROWSER = (
     "mail plane finishes five deliveries and returns home",
     "mail plane warns before getting caught and can restart",
     "a failed report stays readable and preserves the reason for retry",
+    "a chat room asks the age question before the anonymous user is created and links the policies",
 )
 LIVE_PRODUCTION_BROWSER = (
     "첫 접속에서 쿠키를 받고 전체 여행지 전광판에 잠금이 보이며 개발 로그인은 없다",

@@ -7,6 +7,8 @@ import { displayTime, isRoom, MAX_CHAT_LENGTH, parseChat, validateContent, type 
 import { games } from '../lib/game-catalog';
 import GlacierAtmosphere from './GlacierAtmosphere';
 import { startBubbleMotion } from './bubble-motion';
+import { ageConfirmed, confirmAge } from './legal/age';
+import { AgeCheck } from './legal/AgeCheck';
 
 type Mode = 'demo' | 'live';
 type Phase = 'entry' | 'connecting' | 'connected' | 'closed';
@@ -74,6 +76,8 @@ export default function Cafe({ variant, initialActivity = null }: {
   const [reportError, setReportError] = useState('');
   const [reportBusy, setReportBusy] = useState(false);
   const [reported, setReported] = useState<string[]>([]);
+  // The room the visitor chose before answering the one-time age question (terms article 4).
+  const [ageRoom, setAgeRoom] = useState<Room | null>(null);
   const [pending, setPending] = useState(false);
   const pendingSend = useRef<{ content: string; onAccepted: () => void; timeout: ReturnType<typeof setTimeout> } | null>(null);
   const socket = useRef<WebSocket | null>(null);
@@ -213,6 +217,8 @@ export default function Cafe({ variant, initialActivity = null }: {
   }
   async function enter(room: Room) {
     if (loading || roomError || phase !== 'entry') return;
+    // Asked before anything is sent: entering creates the anonymous chat user on the server.
+    if (!ageConfirmed()) { setAgeRoom(room); return; }
     const requestedNickname = minimal ? '' : nickname.trim();
     if (requestedNickname.length > 30) { setNotice('닉네임은 30자 이내로 입력해 주세요.'); return; }
     disconnect(); const current = generation.current;
@@ -308,6 +314,7 @@ export default function Cafe({ variant, initialActivity = null }: {
         returnToCafe();
       }}>히든라운지</Link>
       {!minimal && <nav aria-label="게임"><Link href="/games">게임</Link></nav>}
+      <nav className="cafe-legal" aria-label="약관과 정책"><a href="/terms">이용약관</a><a href="/privacy">개인정보 처리방침</a></nav>
     </header>
     {!minimal && <div className="mode-bar">
       <span className="mode-status"><span className={`status-dot ${mode}`}/>{mode === 'demo' ? '체험 모드' : '실제 모드'}</span>
@@ -458,6 +465,13 @@ export default function Cafe({ variant, initialActivity = null }: {
         </div>
       </details>
     </footer>}
+    {ageRoom && <div className="modal-backdrop"><section className="report-dialog age-dialog" role="dialog" aria-modal="true" aria-labelledby="age-title">
+      <h2 id="age-title">이용 연령 확인</h2>
+      <AgeCheck formClass="age-check" primaryClass="primary-action" secondaryClass="age-under" onConfirm={() => {
+        confirmAge(); const room = ageRoom; setAgeRoom(null); void enter(room);
+      }}/>
+      <button type="button" className="age-close" onClick={() => setAgeRoom(null)}>닫기</button>
+    </section></div>}
     {reportTarget && <div className="modal-backdrop"><section className="report-dialog" role="dialog" aria-modal="true" aria-labelledby="report-title"><h2 id="report-title">이 메시지로 신고할까요?</h2><blockquote>{reportTarget.content}</blockquote><form onSubmit={report}><label htmlFor="reason">신고 사유</label><textarea autoFocus id="reason" maxLength={500} value={reason} onChange={event => setReason(event.target.value)} placeholder="어떤 점이 문제였는지 적어주세요." required/><p>{mode === 'demo' ? '체험 모드예요. 실제 신고는 접수되지 않아요.' : '메시지 원본과 신고 사유를 서버에 보내요.'}</p>{reportError && <p className="report-error" role="alert">{reportError}</p>}<div><button type="button" onClick={() => setReportTarget(null)} disabled={reportBusy}>취소</button><button className="primary-action" disabled={!reason.trim() || reportBusy}>{reportBusy ? '접수 중…' : '신고하기'}</button></div></form></section></div>}
   </main>;
 }

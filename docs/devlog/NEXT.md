@@ -3,20 +3,22 @@
 작업을 이어받을 때(Claude든 Codex든) 이 파일부터 확인한다.
 자세한 논의/이유는 `docs/devlog/<날짜>.md`를 참고한다.
 
-## 다음 시작 지점 (2026-12-10 처리방침·약관 반영, 전환 전)
+## 다음 시작 지점 (2026-12-10 최종 정책 결정 반영, 전환 전)
 
-`v2/integration`에 `/privacy`, `/terms`, 공항 소개와 링크, 1회 연령 확인을 넣었다. 호스티드 CI는 통과했다. main에는 아직 없다. 운영은 `a903fe5`이고 자동 배포는 꺼져 있다. 자세한 기록은 [261210.md](261210.md)와 [POLICY_REVIEW.md](../v2/legal/POLICY_REVIEW.md)에 있다.
+`v2/integration`에 처리방침과 약관 최종 문안(보호책임자 최인렬, 약관 제3조 개정)을 넣었다. V1 채팅 경로에도 연령 확인과 링크를 적용했고, 운영 절차 문서를 추가했다. main에는 아직 없다. 운영은 `a903fe5`이고 자동 배포는 꺼져 있다. 기록은 [261210.md](261210.md), 결정은 [POLICY_REVIEW.md](../v2/legal/POLICY_REVIEW.md) 1·6절에 있다.
 
 순서(각 단계는 사용자 승인 뒤):
 
-1. 페이지 문구와 연령 확인 화면을 검토한다. POLICY_REVIEW 6절의 법률 판단 사항을 정한다.
+1. **사용자 작업:** AWS 청구서로 계약 주체를 확인한다(POLICY_REVIEW 3절). 다르면 처리방침 8절을 고친다.
 2. main 병합(B안) → Release images → 새 digest를 기록한다. 12-09에 적은 `6dc32f7` 이미지는 쓰지 않는다.
-3. 새 SHA로 V2 전환(RELEASE_CHECKLIST 0–7단계). V1 방이 닫힌 시간에 한다. HTTPS에서 `/privacy`, `/terms`, 연령 확인을 확인한다.
-4. 일반 공개 전
-   - 시행일 확정(`frontend/components/legal/site.ts`의 `effectiveDate`, 초안의 `【미정】`)
-   - 수동 백업 2개 처리
-   - AWS 계약 주체 확인
-   - Google 브랜딩 등록, Search Console 도메인 확인, 앱 게시
+3. 새 SHA로 V2 전환(RELEASE_CHECKLIST 0–7단계). V1 방이 닫힌 시간에 한다. HTTPS에서 다음을 확인한다.
+   - `/privacy`, `/terms`
+   - 공항과 채팅(`/minimal`)의 연령 확인
+4. 수동 백업 2개: 삭제 전 확인 조건(POLICY_REVIEW 5절)을 운영에서 확인한 뒤, 승인을 받아 지운다.
+5. 일반 공개 전: 시행일을 정한다(`site.ts`의 `effectiveDate`, 초안의 `【미정】`). 그다음 Google 브랜딩, Search Console, 앱 게시를 한다(DECISION_BRIEF 4절).
+6. 출시 후 백로그
+   - 약관·방침 변경 고지 배너와 이전 버전 페이지(첫 변경 전까지)
+   - 전문가 검토(권장)
 
 ## 다음 시작 지점 (2026-12-09 V2 운영 전환 직전)
 

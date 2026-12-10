@@ -1,5 +1,5 @@
 /**
- * The service is for ages 14 and up. The first roll or login asks once; the answer stays in this
+ * The service is for ages 14 and up. The first roll, login or chat room entry asks once; the answer stays in this
  * browser only (it is never sent to the server) and is listed in the privacy policy.
  */
 export const ageKey = 'breakdoze-age-confirmed';
