@@ -105,6 +105,7 @@ MOCK_BROWSER = (
     "the first roll asks the age question once and an under-14 answer does not roll",
     "login asks the age question first and links the terms and the privacy policy",
     "the airport describes the service and links the terms and the privacy policy",
+    "shared links show a large preview image, a canonical URL and a travel icon",
 )
 
 mode, *paths = sys.argv[1:]

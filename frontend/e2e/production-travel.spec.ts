@@ -27,6 +27,40 @@ for (const travel of cases) {
   });
 }
 
+test('shared links show a large preview image, a canonical URL and a travel icon', async ({page, request}) => {
+  const airport = 'https://breakdoze.com/og/breakdoze-airport-v1.jpg';
+  const lounge = 'https://breakdoze.com/og/breakdoze-lounge-v1.jpg';
+  const pages = [['/', airport], ['/privacy', airport], ['/terms', airport], ['/minimal', lounge], ['/spatial', lounge]];
+  const meta = (key: string) => page.locator(`meta[property="${key}"], meta[name="${key}"]`).first().getAttribute('content');
+  for (const [path, image] of pages) {
+    await page.goto(path);
+    expect(await meta('og:image'), path).toBe(image);
+    expect(await meta('og:image:width'), path).toBe('1200');
+    expect(await meta('og:image:height'), path).toBe('630');
+    expect(await meta('og:url'), path).toBe(`https://breakdoze.com${path === '/' ? '' : path}`);
+    expect(await meta('og:type'), path).toBe('website');
+    expect(await meta('og:locale'), path).toBe('ko_KR');
+    expect(await meta('og:title'), path).toBe(await page.title());
+    expect(await meta('twitter:card'), path).toBe('summary_large_image');
+    expect(await meta('twitter:image'), path).toBe(image);
+    await expect(page.locator('link[rel="canonical"]'), path).toHaveAttribute('href', `https://breakdoze.com${path === '/' ? '' : path}`);
+    await expect(page.locator('link[rel="icon"]').first(), path).toHaveAttribute('href', /favicon\.ico|icon/);
+    await expect(page.locator('link[rel="apple-touch-icon"]'), path).toHaveAttribute('href', /apple-icon/);
+  }
+  for (const image of [airport, lounge]) {
+    const response = await request.get(new URL(image).pathname);
+    expect(response.status()).toBe(200);
+    expect(response.headers()['content-type']).toBe('image/jpeg');
+    expect((await response.body()).length).toBeLessThan(300_000);
+    const size = await page.evaluate(async src => {
+      const img = new Image(); img.src = src; await img.decode();
+      return [img.naturalWidth, img.naturalHeight];
+    }, new URL(image).pathname);
+    expect(size).toEqual([1200, 630]);
+  }
+  expect((await request.get('/favicon.ico')).status()).toBe(200);
+});
+
 test.describe('age question and legal pages', () => {
   // An empty browser: no age answer stored yet (playwright.config.ts stores one for the other scenarios).
   test.use({storageState: {cookies: [], origins: []}});

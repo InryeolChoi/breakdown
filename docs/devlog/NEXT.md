@@ -3,6 +3,25 @@
 작업을 이어받을 때(Claude든 Codex든) 이 파일부터 확인한다.
 자세한 논의/이유는 `docs/devlog/<날짜>.md`를 참고한다.
 
+## 다음 시작 지점 (2026-12-10 V2 운영 전환 완료)
+
+운영이 V2(`ba75dad`)로 바뀌었다. `active.json`, `.env`, 실행 중인 이미지, 릴리스 파일이 모두 `ba75dad`를 가리킨다(`release state consistent`). 첫 화면은 V2 공항이고, V1 채팅(`/minimal`, `/spatial`)과 메일 비행기는 주소로 그대로 열린다. 자동 배포는 꺼져 있다. 기록은 [261210.md](261210.md)의 "V2 운영 전환"에 있다.
+
+- **롤백 대상**(전환 전 V1): frontend `ghcr.io/inryeolchoi/breakdown-frontend@sha256:7a3267d5d1b59776cef2bd3a14d63dd6bac2befac13a0b004148404a01a07afa`, backend `ghcr.io/inryeolchoi/breakdown-backend@sha256:41d4eb2fe4c58477f2445f9e7daf53ed196396636cb5df16e3019caa47453bed`, sha `a903fe5`. 전환 직전 백업은 `breakground-20261210T133256Z.dump`다(7일 보관). DB는 V17이라 이전 백엔드로 롤백할 때는 체크리스트의 롤백 절을 따른다.
+
+남은 일(각각 사용자 결정):
+
+1. 며칠 운영을 지켜본다: 메모리, 재시작 횟수, 04:00 정기 백업.
+2. 공개일을 정하면 시행일(`effectiveDate`, 초안의 `【미정】`)을 넣고 같은 수동 절차로 다시 배포한다.
+3. 그다음 Google 브랜딩 → 브랜드 인증 → 앱 게시(DECISION_BRIEF 4절 2–6번). Search Console 확인은 끝났다.
+4. 결정됨(12-10): V1은 지금처럼 둔다(공항에 입구 없음, 주소로만). PR #30은 닫고 내용을 `v2/integration`으로 옮겼다(다음 main 병합에 포함).
+5. **자동 배포 재개(12-11 결정한 순서).** 시행일 배포와 Google 공개까지는 끈 채로 수동 배포한다. 그 뒤 V2 수정을 시작하기 전에 다음을 끝내고 다시 켠다. 자세한 이유는 [261211.md](261211.md).
+   1. 자동 배포(`scripts/deploy-verified-release.py`)가 이미지 교체 뒤 `.env` 이미지 값과 `active.json`도 갱신하게 한다. `scripts/release-state.sh`의 `set-images`·`record`와 같은 방식(임시 파일, fsync, rename)을 쓴다.
+   2. 열린 채팅방이 있으면 배포를 거부하는 조건은 유지한다(V1 방은 저녁에 열린다). 거부되면 방이 닫힌 뒤 배포 워크플로를 다시 실행한다. 이 불편을 받아들일지 사용자가 정한다.
+   3. 격리 리허설로 자동 배포 한 번 뒤 `release-state.sh check`가 일치하는지 확인한다. 그다음 `LIGHTSAIL_AUTO_DEPLOY=true`(사용자 승인).
+   - 그 전에 급한 코드 수정이 생기면 체크리스트의 짧은 수동 절차(0·1·2·3(Flyway 확인 생략)·5·6·7단계, 약 10–15분)로 배포한다. DB·Compose·Caddy가 바뀌면 자동 배포를 켠 뒤에도 항상 수동이다.
+6. 출시 후 백로그: 약관·방침 변경 고지 배너, 전문가 검토(권장).
+
 ## 다음 시작 지점 (2026-12-10 저녁, 사용자 귀가 후)
 
 코드는 `d7568f3` 기준 CI 통과 상태이고, 이후 문서만 바뀌었다(main 기준 빈 줄 검사 수정 포함). main 병합, 운영 배포, 백업 삭제는 하지 않았다. 자동 배포는 꺼져 있다. 기록은 [261210.md](261210.md)의 "외출 중 정리"에 있다.
@@ -12,7 +31,10 @@
 1. ~~**Search Console TXT 등록**~~ **완료(12-10 저녁).**(AWS 불필요, 먼저 해 두면 DNS 반영을 기다리는 시간이 줄어든다). [DECISION_BRIEF 4절](../v2/legal/DECISION_BRIEF.md) 1번. 확인 버튼은 반영 뒤에 누른다.
 2. ~~**AWS 청구서 확인.**~~ **완료(12-10 저녁): Amazon Web Services Korea LLC, 처리방침 변경 없음.** 결제 권한이 있는 계정으로 Billing and Cost Management → Bills → 최근 달 → 청구 주체. 회사명만 알려 준다. Korea LLC가 아니면 병합 전에 처리방침 8절을 고친다.
 3. ~~**수동 백업 삭제 전 확인**~~ **완료(12-10 저녁): 세 조건 모두 통과, 사용자 승인으로 두 파일 삭제.**
-4. **main 병합 승인.** PR의 Required CI와 병합 뒤 Release images가 통과하면 새 SHA·digest를 기록한다.
+4. ~~**main 병합**~~ **완료(12-10 저녁).** PR #35 → `main` `ba75dad950870f69f82557a15d9c0d3d6bc0ed06`(squash). main CI 48552766112, Release images 48556018918 성공, 배포 워크플로는 `skipped`. **전환할 이미지**(revision 라벨 `ba75dad` 확인)
+   - frontend `ghcr.io/inryeolchoi/breakdown-frontend@sha256:373c37558bd116b9d9db4482698e3d474a9d41f51cf8b1319478e6c1615e9f15`
+   - backend `ghcr.io/inryeolchoi/breakdown-backend@sha256:fa5e23044ba3fccf65c506515c138429f85993b8ae74a581a8d50b760c1a4b57`
+   - 체크리스트의 `SHA`는 `ba75dad950870f69f82557a15d9c0d3d6bc0ed06`이다.
 5. **전환 시간대 정하고 전환 승인.** RELEASE_CHECKLIST 0–7단계. 6단계 HTTPS 점검 중 Google 로그인 왕복과 휴대전화 확인은 사용자가 한다(Google은 아직 테스트 모드라 테스트 사용자 계정으로).
 6. **시행일 결정.** 공개일을 정하면 에이전트가 `effectiveDate`와 초안의 `【미정】`을 채우고 CI·배포 절차를 다시 밟는다.
 7. **Google 브랜딩 → 브랜드 인증 → 앱 게시.** DECISION_BRIEF 4절 2–6번. 테스트 사용자가 아닌 계정으로 로그인을 확인하고 결과를 알려 준다.
