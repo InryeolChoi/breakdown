@@ -57,11 +57,13 @@ export P STATE; R="bash /root/release-state.sh"
 - [x] Google Cloud에서 OAuth 클라이언트를 만든다. 승인된 리디렉션 URI는 `https://breakdoze.com/api/login/oauth2/code/google` 하나다. (2026-12-08 완료, 테스트 상태)
 - [x] 운영 `.env`에 `BREAKDOZE_PUBLIC_URL=https://breakdoze.com`, `BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID`, `BREAKDOZE_OAUTH_GOOGLE_CLIENT_SECRET`을 넣는다. Apple 변수는 비워 둔다. `BREAKDOZE_OAUTH_PROVIDERS`는 넣지 않는다(기본 `google`). (2026-12-09 사용자 입력. 이름·형식만 확인: 세 변수 set, 공개 URL `https://breakdoze.com`, client ID 형식 정상, 공백·따옴표·중복 없음, 0600, `6dc32f7`의 compose `config` 통과)
 - [x] `aws login`(MFA) 뒤 `scripts/inspect-production.sh`로 운영 스냅숏을 받는다. 결과는 커밋하지 않는다. (2026-12-08 완료)
-- [ ] 개인정보처리방침을 공개하고 Google 브랜딩에 링크를 넣는다. 그 뒤 Google 앱을 프로덕션으로 게시한다(마지막 검증 뒤).
+- [ ] AWS 청구서로 계약 주체 회사명을 확인한다([POLICY_REVIEW 3절](legal/POLICY_REVIEW.md)). Amazon Web Services Korea LLC가 아니면 병합 전에 처리방침 8절을 고친다.
+- [ ] 개인정보처리방침·약관(`/privacy`, `/terms`)은 이 릴리스에 들어 있다. 전환 뒤 시행일을 정해 넣고(`site.ts`의 `effectiveDate`), Search Console 도메인 확인 → Google 브랜딩 → 앱 게시 순서로 진행한다([DECISION_BRIEF 4절](legal/DECISION_BRIEF.md#4-google-oauth-일반-공개를-위해-사용자가-할-일)).
 - [x] 저장소 변수 `LIGHTSAIL_AUTO_DEPLOY`를 `false`로 바꾼다. (2026-12-08 15:06 UTC 완료, 다시 조회해 `false` 확인) 다시 켜는 것은 V2 배포 구조와 자동 배포의 호환성을 확인한 뒤 따로 정한다.
 - [x] 백업 정책을 정한다. (2026-12-09) 매일 04:00 KST에 호스트 안에서 DB 덤프, 7일 보관, 배포 직전 덤프와 검증. Lightsail 자동·수동 스냅숏은 만들지 않고 S3 외부 백업은 나중에 검토한다. 인스턴스를 잃으면 같은 디스크의 덤프도 함께 잃는다는 위험은 받아들였다.
-- [ ] [정기 백업 설치](#정기-백업-설치-별도-승인)를 승인한다.
-- [ ] `v2/integration` → `main` 병합 PR을 검토하고 승인한다. `Required CI`와 `Release images`가 통과해야 한다.
+- [x] [정기 백업 설치](#정기-백업-설치-2026-12-09-설치-완료)를 승인한다. (2026-12-09 `6dc32f7`에서 설치)
+- [ ] 기존 수동 백업 2개의 삭제 전 확인을 운영에서 한다([POLICY_REVIEW 5절](legal/POLICY_REVIEW.md)). 삭제는 따로 승인한다. 전환 1단계의 새 백업이 생긴 뒤에 하는 편이 안전하다.
+- [ ] `v2/integration` → `main` 병합 PR을 검토하고 승인한다. `Required CI`와 `Release images`가 통과해야 한다. 전환에는 이 병합으로 생기는 **새 SHA와 새 digest**를 쓴다. 12-09에 적은 `6dc32f7` 이미지는 법률 페이지가 없어 쓰지 않는다.
 - [ ] 방이 닫힌 시간대를 정하고, 전환·롤백·복구 실행을 승인한다.
 - [ ] 실제 Google 로그인 왕복과 휴대전화(iOS Safari, Android Chrome) 확인을 한다. 개발 로그인 테스트는 이것을 대신하지 않는다.
 
@@ -197,6 +199,12 @@ $C up -d --no-deps --no-build --pull never frontend
 ## 6. HTTPS 확인
 
 - [ ] [출시 준비 8절](RELEASE_READINESS.md#8-https-최종-검증-체크리스트)의 항목을 모두 통과한다. Google 로그인 왕복은 사용자가 한다.
+- [ ] 법률 페이지와 연령 확인(2026-12-10 추가분)
+  - `https://breakdoze.com/privacy`, `/terms`가 `200`이고, 보호책임자 "최인렬(서비스 운영자)"과 문의 이메일이 보인다. 시행일 전이면 "시행 전 문서" 표시가 있다.
+  - 새 브라우저(사이트 데이터 삭제)로 공항에서 처음 주사위를 던질 때와 로그인할 때 연령 확인이 뜬다. "미만"이면 추첨·로그인 요청이 나가지 않는다.
+  - `/minimal`, `/spatial` 머리글에 이용약관·처리방침 링크가 있다. 새 브라우저로 채팅방에 들어갈 때 연령 확인이 뜨고, "미만"이면 `POST /api/anonymoususer`가 나가지 않는다(개발자 도구 네트워크 탭).
+  - 한쪽에서 "이상"을 고르면 다른 쪽에서 다시 묻지 않는다(같은 브라우저 저장소).
+  - 360px 폭 휴대전화에서 머리글 링크와 연령 확인 창이 겹치지 않는다.
 - [ ] 백엔드를 한 번 재시작한다(`$C restart backend`). 게스트 여행이 이어지고, 회원은 다시 로그인해야 한다.
 - [ ] `free -m`과 `docker stats --no-stream`을 0단계 값과 비교한다. 백엔드 재시작 횟수(`docker inspect --format '{{.RestartCount}}'`)는 0이어야 한다. 메모리 부족으로 컨테이너가 죽거나 반복해서 재시작하면 롤백 조건이다.
 

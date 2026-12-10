@@ -252,10 +252,15 @@
 
 모든 작업은 Cloud 프로젝트 소유자 계정으로 한다. 비밀 값(Client Secret)은 다시 볼 일이 없으며, 채팅에 붙여 넣지 않는다.
 
-1. **Search Console 도메인 확인**
-   - Google Search Console에서 **도메인 속성**으로 `breakdoze.com`을 추가한다.
-   - 안내된 TXT 레코드를 도메인 등록업체의 DNS에 넣고 확인한다.
-   - Cloud 프로젝트 소유자와 같은 Google 계정으로 해야 한다. 다른 계정이면 그 계정을 Search Console 소유자로 추가한다.
+1. **Search Console 도메인 확인** (V2 전환 전에도 할 수 있다. DNS 반영에 시간이 걸리니 먼저 해 둔다)
+   - Cloud 프로젝트의 소유자(Owner) 또는 편집자(Editor)인 Google 계정으로 Search Console에 로그인한다. 이 계정이 도메인의 Search Console **소유자**가 되어야 브랜드 인증이 통과한다.
+   - 속성 추가 → **도메인**(URL 접두어 아님) → `breakdoze.com`. 도메인 속성은 DNS 방식으로만 확인할 수 있다.
+   - 안내 창의 레코드 유형에서 TXT를 고르고 `google-site-verification=…` 값을 복사한다. 이 값은 비밀이 아니지만 채팅에 붙이지 않아도 된다.
+   - Porkbun → Domain Management → `breakdoze.com`의 DNS(Edit DNS Records)에서 레코드를 **추가**한다. Type `TXT`, Host는 비워 둔다(루트), Answer에 복사한 값, TTL은 기본값.
+     - 기존 루트 A 레코드(Lightsail 고정 IP)와 SPF TXT(`v=spf1 include:_spf.porkbun.com ~all`)는 **지우거나 고치지 않는다**. TXT는 여러 개를 둘 수 있다.
+     - 현재 권위 DNS는 Porkbun(`*.ns.porkbun.com`)이고 Google 확인용 TXT는 아직 없다(2026-12-10 조회).
+   - Search Console에서 확인을 누른다. 실패하면 Google 안내대로 하루 이틀 뒤 다시 누른다(반영에 최대 2–3일). `dig +short TXT breakdoze.com`으로 값이 보이는지 확인할 수 있다.
+   - 확인 뒤에도 TXT 레코드를 **지우지 않는다**. 지우면 확인이 풀린다.
 2. **Google Auth Platform → 브랜딩**
    - 앱 이름: 히든라운지. 화면과 같은 이름을 쓴다.
    - 사용자 지원 이메일: dlsfuf0316@gmail.com
@@ -267,9 +272,12 @@
    - 로고는 넣지 않아도 된다. 넣으면 검토할 것이 늘어난다.
 3. **데이터 액세스(범위).** `openid`만 있는지 확인한다. `email`과 `profile`도 넣지 않는다. 처리방침이 "식별자 하나만 받는다"고 약속하기 때문이다.
 4. **클라이언트.** 승인된 리디렉션 URI와 JavaScript 출처가 운영 `.env`의 값과 같은지 본다. 운영 도메인 `https://breakdoze.com` 기준이어야 한다. 값만 비교하고 Secret은 열지 않는다.
-5. **대상(Audience) → 앱 게시.** 게시 상태를 "테스트"에서 "프로덕션"으로 바꾼다.
+5. **브랜드 인증과 앱 게시.** 순서는 브랜딩 → 브랜드 인증 → 게시다.
+   - 브랜딩 페이지에서 "Verify branding"을 눌러 자동 점검을 받고, 통과하면 "Publish branding"을 누른다. 자동 점검은 보통 몇 분이고, 수동 검토로 넘어가면 보통 영업일 2–3일이다. 통과 결과는 7일 안에 게시해야 한다(지나면 다시 확인).
+   - 홈페이지(`https://breakdoze.com`)는 로그인 없이 열리고, 서비스를 설명하고, 처리방침 링크가 있어야 한다. 공항 화면의 약관·방침 링크(`airport-legal`)로 충족한다. 처리방침은 같은 도메인에 있어야 한다.
+   - 대상(Audience) 페이지에서 "앱 게시(Publish app)"를 눌러 게시 상태를 "테스트"에서 "프로덕션"으로 바꾼다. 게시하면 테스트 사용자 100명 제한이 사라지고, 모든 Google 계정이 로그인할 수 있다.
    - `openid`만 쓰므로 민감·제한 범위에 대한 앱 검증은 필요 없을 것으로 본다.
-   - 앱 이름을 외부 사용자에게 보여 주려면 **브랜드 인증**이 필요하다. 인증 센터(Verification Center)에서 제출하고 결과를 기다린다. Google 안내로는 보통 며칠이 걸린다.
+   - 브랜드 인증은 동의 화면에 앱 이름을 보여 주기 위한 것이다. 진행 상황은 인증 센터(Verification Center)에서 본다.
 6. **공개 후 확인**
    - 테스트 사용자로 등록하지 않은 Google 계정으로 데스크톱과 모바일에서 로그인한다.
    - 동의 화면에 앱 이름과 방침·약관 링크가 제대로 나오는지 본다.
@@ -279,6 +287,8 @@
 
 - [Google App Privacy Policy](https://support.google.com/cloud/answer/13806988?hl=en)
 - [Brand verification](https://developers.google.com/identity/verification/authentication-verification?hl=en)
+- [Search Console: Verify your site ownership](https://support.google.com/webmasters/answer/9008080)
+- [Manage App Audience](https://support.google.com/cloud/answer/15549945)
 - [API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy)
 
 ---
@@ -525,4 +535,3 @@
 #### 부칙
 
 이 약관은 일반 공개일부터 적용합니다(시행 전).
-
