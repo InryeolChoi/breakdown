@@ -252,7 +252,7 @@
 
 모든 작업은 Cloud 프로젝트 소유자 계정으로 한다. 비밀 값(Client Secret)은 다시 볼 일이 없으며, 채팅에 붙여 넣지 않는다.
 
-1. **Search Console 도메인 확인** (V2 전환 전에도 할 수 있다. DNS 반영에 시간이 걸리니 먼저 해 둔다)
+1. **Search Console 도메인 확인** — **2026-12-10 저녁 완료.** Porkbun에 TXT를 추가했고 Search Console이 소유권을 확인했다. TXT는 지우지 않는다.
    - Cloud 프로젝트의 소유자(Owner) 또는 편집자(Editor)인 Google 계정으로 Search Console에 로그인한다. 이 계정이 도메인의 Search Console **소유자**가 되어야 브랜드 인증이 통과한다.
    - 속성 추가 → **도메인**(URL 접두어 아님) → `breakdoze.com`. 도메인 속성은 DNS 방식으로만 확인할 수 있다.
    - 안내 창의 레코드 유형에서 TXT를 고르고 `google-site-verification=…` 값을 복사한다. 이 값은 비밀이 아니지만 채팅에 붙이지 않아도 된다.

@@ -9,7 +9,7 @@
 
 사용자가 직접 할 일(순서대로):
 
-1. **Search Console TXT 등록**(AWS 불필요, 먼저 해 두면 DNS 반영을 기다리는 시간이 줄어든다). [DECISION_BRIEF 4절](../v2/legal/DECISION_BRIEF.md) 1번. 확인 버튼은 반영 뒤에 누른다.
+1. ~~**Search Console TXT 등록**~~ **완료(12-10 저녁).**(AWS 불필요, 먼저 해 두면 DNS 반영을 기다리는 시간이 줄어든다). [DECISION_BRIEF 4절](../v2/legal/DECISION_BRIEF.md) 1번. 확인 버튼은 반영 뒤에 누른다.
 2. **AWS 청구서 확인.** 결제 권한이 있는 계정으로 Billing and Cost Management → Bills → 최근 달 → 청구 주체. 회사명만 알려 준다. Korea LLC가 아니면 병합 전에 처리방침 8절을 고친다.
 3. **`! aws login`** → 에이전트가 임시 인증서로 수동 백업 삭제 전 확인을 한다(POLICY_REVIEW 5절). 삭제는 결과를 보고 따로 승인한다.
 4. **main 병합 승인.** PR의 Required CI와 병합 뒤 Release images가 통과하면 새 SHA·digest를 기록한다.
