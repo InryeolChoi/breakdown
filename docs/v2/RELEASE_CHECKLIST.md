@@ -57,7 +57,7 @@ export P STATE; R="bash /root/release-state.sh"
 - [x] Google Cloud에서 OAuth 클라이언트를 만든다. 승인된 리디렉션 URI는 `https://breakdoze.com/api/login/oauth2/code/google` 하나다. (2026-12-08 완료, 테스트 상태)
 - [x] 운영 `.env`에 `BREAKDOZE_PUBLIC_URL=https://breakdoze.com`, `BREAKDOZE_OAUTH_GOOGLE_CLIENT_ID`, `BREAKDOZE_OAUTH_GOOGLE_CLIENT_SECRET`을 넣는다. Apple 변수는 비워 둔다. `BREAKDOZE_OAUTH_PROVIDERS`는 넣지 않는다(기본 `google`). (2026-12-09 사용자 입력. 이름·형식만 확인: 세 변수 set, 공개 URL `https://breakdoze.com`, client ID 형식 정상, 공백·따옴표·중복 없음, 0600, `6dc32f7`의 compose `config` 통과)
 - [x] `aws login`(MFA) 뒤 `scripts/inspect-production.sh`로 운영 스냅숏을 받는다. 결과는 커밋하지 않는다. (2026-12-08 완료)
-- [ ] AWS 청구서로 계약 주체 회사명을 확인한다([POLICY_REVIEW 3절](legal/POLICY_REVIEW.md)). Amazon Web Services Korea LLC가 아니면 병합 전에 처리방침 8절을 고친다.
+- [x] AWS 청구서로 계약 주체 회사명을 확인한다([POLICY_REVIEW 3절](legal/POLICY_REVIEW.md)). Amazon Web Services Korea LLC가 아니면 병합 전에 처리방침 8절을 고친다. (2026-12-10 확인: Amazon Web Services Korea LLC, 문구 변경 없음)
 - [ ] 개인정보처리방침·약관(`/privacy`, `/terms`)은 이 릴리스에 들어 있다. 전환 뒤 시행일을 정해 넣고(`site.ts`의 `effectiveDate`), Search Console 도메인 확인 → Google 브랜딩 → 앱 게시 순서로 진행한다([DECISION_BRIEF 4절](legal/DECISION_BRIEF.md#4-google-oauth-일반-공개를-위해-사용자가-할-일)).
 - [x] 저장소 변수 `LIGHTSAIL_AUTO_DEPLOY`를 `false`로 바꾼다. (2026-12-08 15:06 UTC 완료, 다시 조회해 `false` 확인) 다시 켜는 것은 V2 배포 구조와 자동 배포의 호환성을 확인한 뒤 따로 정한다.
 - [x] 백업 정책을 정한다. (2026-12-09) 매일 04:00 KST에 호스트 안에서 DB 덤프, 7일 보관, 배포 직전 덤프와 검증. Lightsail 자동·수동 스냅숏은 만들지 않고 S3 외부 백업은 나중에 검토한다. 인스턴스를 잃으면 같은 디스크의 덤프도 함께 잃는다는 위험은 받아들였다.
