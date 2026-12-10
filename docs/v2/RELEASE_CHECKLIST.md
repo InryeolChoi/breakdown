@@ -63,7 +63,7 @@ export P STATE; R="bash /root/release-state.sh"
 - [x] 백업 정책을 정한다. (2026-12-09) 매일 04:00 KST에 호스트 안에서 DB 덤프, 7일 보관, 배포 직전 덤프와 검증. Lightsail 자동·수동 스냅숏은 만들지 않고 S3 외부 백업은 나중에 검토한다. 인스턴스를 잃으면 같은 디스크의 덤프도 함께 잃는다는 위험은 받아들였다.
 - [x] [정기 백업 설치](#정기-백업-설치-2026-12-09-설치-완료)를 승인한다. (2026-12-09 `6dc32f7`에서 설치)
 - [x] 기존 수동 백업 2개의 삭제 전 확인을 운영에서 한다([POLICY_REVIEW 5절](legal/POLICY_REVIEW.md)). (2026-12-10 확인 통과, 사용자 승인으로 같은 날 삭제)
-- [ ] `v2/integration` → `main` 병합 PR을 검토하고 승인한다. `Required CI`와 `Release images`가 통과해야 한다. 전환에는 이 병합으로 생기는 **새 SHA와 새 digest**를 쓴다. 12-09에 적은 `6dc32f7` 이미지는 법률 페이지가 없어 쓰지 않는다.
+- [x] `v2/integration` → `main` 병합 PR을 검토하고 승인한다. (2026-12-10 PR #35 → `ba75dad`. 이미지 digest는 [NEXT.md](../devlog/NEXT.md) 맨 위) `Required CI`와 `Release images`가 통과해야 한다. 전환에는 이 병합으로 생기는 **새 SHA와 새 digest**를 쓴다. 12-09에 적은 `6dc32f7` 이미지는 법률 페이지가 없어 쓰지 않는다.
 - [ ] 방이 닫힌 시간대를 정하고, 전환·롤백·복구 실행을 승인한다.
 - [ ] 실제 Google 로그인 왕복과 휴대전화(iOS Safari, Android Chrome) 확인을 한다. 개발 로그인 테스트는 이것을 대신하지 않는다.
 

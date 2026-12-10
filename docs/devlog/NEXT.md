@@ -12,7 +12,10 @@
 1. ~~**Search Console TXT 등록**~~ **완료(12-10 저녁).**(AWS 불필요, 먼저 해 두면 DNS 반영을 기다리는 시간이 줄어든다). [DECISION_BRIEF 4절](../v2/legal/DECISION_BRIEF.md) 1번. 확인 버튼은 반영 뒤에 누른다.
 2. ~~**AWS 청구서 확인.**~~ **완료(12-10 저녁): Amazon Web Services Korea LLC, 처리방침 변경 없음.** 결제 권한이 있는 계정으로 Billing and Cost Management → Bills → 최근 달 → 청구 주체. 회사명만 알려 준다. Korea LLC가 아니면 병합 전에 처리방침 8절을 고친다.
 3. ~~**수동 백업 삭제 전 확인**~~ **완료(12-10 저녁): 세 조건 모두 통과, 사용자 승인으로 두 파일 삭제.**
-4. **main 병합 승인.** PR의 Required CI와 병합 뒤 Release images가 통과하면 새 SHA·digest를 기록한다.
+4. ~~**main 병합**~~ **완료(12-10 저녁).** PR #35 → `main` `ba75dad950870f69f82557a15d9c0d3d6bc0ed06`(squash). main CI 48552766112, Release images 48556018918 성공, 배포 워크플로는 `skipped`. **전환할 이미지**(revision 라벨 `ba75dad` 확인)
+   - frontend `ghcr.io/inryeolchoi/breakdown-frontend@sha256:373c37558bd116b9d9db4482698e3d474a9d41f51cf8b1319478e6c1615e9f15`
+   - backend `ghcr.io/inryeolchoi/breakdown-backend@sha256:fa5e23044ba3fccf65c506515c138429f85993b8ae74a581a8d50b760c1a4b57`
+   - 체크리스트의 `SHA`는 `ba75dad950870f69f82557a15d9c0d3d6bc0ed06`이다.
 5. **전환 시간대 정하고 전환 승인.** RELEASE_CHECKLIST 0–7단계. 6단계 HTTPS 점검 중 Google 로그인 왕복과 휴대전화 확인은 사용자가 한다(Google은 아직 테스트 모드라 테스트 사용자 계정으로).
 6. **시행일 결정.** 공개일을 정하면 에이전트가 `effectiveDate`와 초안의 `【미정】`을 채우고 CI·배포 절차를 다시 밟는다.
 7. **Google 브랜딩 → 브랜드 인증 → 앱 게시.** DECISION_BRIEF 4절 2–6번. 테스트 사용자가 아닌 계정으로 로그인을 확인하고 결과를 알려 준다.
