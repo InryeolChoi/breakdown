@@ -64,8 +64,8 @@ export P STATE; R="bash /root/release-state.sh"
 - [x] [정기 백업 설치](#정기-백업-설치-2026-12-09-설치-완료)를 승인한다. (2026-12-09 `6dc32f7`에서 설치)
 - [x] 기존 수동 백업 2개의 삭제 전 확인을 운영에서 한다([POLICY_REVIEW 5절](legal/POLICY_REVIEW.md)). (2026-12-10 확인 통과, 사용자 승인으로 같은 날 삭제)
 - [x] `v2/integration` → `main` 병합 PR을 검토하고 승인한다. (2026-12-10 PR #35 → `ba75dad`. 이미지 digest는 [NEXT.md](../devlog/NEXT.md) 맨 위) `Required CI`와 `Release images`가 통과해야 한다. 전환에는 이 병합으로 생기는 **새 SHA와 새 digest**를 쓴다. 12-09에 적은 `6dc32f7` 이미지는 법률 페이지가 없어 쓰지 않는다.
-- [ ] 방이 닫힌 시간대를 정하고, 전환·롤백·복구 실행을 승인한다.
-- [ ] 실제 Google 로그인 왕복과 휴대전화(iOS Safari, Android Chrome) 확인을 한다. 개발 로그인 테스트는 이것을 대신하지 않는다.
+- [x] 방이 닫힌 시간대를 정하고, 전환·롤백·복구 실행을 승인한다. (2026-12-10 22:3x KST 사용자 승인으로 즉시 전환. 야근메뉴방이 열려 있었지만 시작 시 최근 30분 접속자 0, 443 연결 0을 확인했다)
+- [x] 실제 Google 로그인 왕복과 휴대전화(iOS Safari, Android Chrome) 확인을 한다. 개발 로그인 테스트는 이것을 대신하지 않는다. (2026-12-10 사용자 확인, 테스트 모드의 테스트 사용자 계정)
 
 ## 정기 백업 설치 (2026-12-09 설치 완료)
 
@@ -173,6 +173,8 @@ $C up -d --no-deps --no-build --pull never --wait backend
 권한 전체를 한 번에 보는 쿼리는 `scripts/rehearse-v2-cutover.sh`의 `app_privileges`에 있다.
 
 ## 4. Caddy 전환
+
+> **스크립트로 보낼 때 주의(2026-12-10 실제 전환).** 명령을 `ssh … 'sudo bash -s' < 스크립트`처럼 표준 입력으로 보내면 `$C run`과 `$C exec`가 나머지 스크립트를 읽어 버려 그 뒤 명령이 조용히 실행되지 않는다. 이때는 `$C run … < /dev/null`, `$C exec -T … < /dev/null`처럼 입력을 끊는다. 대화형 root 셸에서는 상관없다.
 
 **`caddy reload`만 하면 안 된다.** `deploy/Caddyfile`은 파일 하나를 바인드 마운트한다. `place-files`는 파일을 이름 바꾸기로 교체하므로 새 inode가 된다. 단일 파일 바인드 마운트는 이름 바꾸기로 교체된 새 파일을 보지 못한다. Linux Docker는 이전 inode(이전 내용)를 계속 보고, 리허설의 Docker Desktop에서는 실행 중인 gateway가 파일을 아예 열지 못했다(`No such file`). 어느 쪽이든 `reload`로는 새 파일을 읽지 않는다. 리허설에서도 교체 뒤 gateway는 메모리의 설정으로 계속 응답했다. 그래서 검증은 새 컨테이너로 하고, 전환은 gateway를 다시 만든다. 인증서는 `caddy_data` 볼륨에 있어 유지된다.
 
