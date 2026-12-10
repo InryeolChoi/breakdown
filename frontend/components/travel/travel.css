@@ -507,3 +507,11 @@
   transform: rotate(45deg);
   content: '';
 }
+.airport-about { margin: 6px 0 0; max-width: 430px; color: #eef4ef; font-size: 13px; line-height: 1.5; text-shadow: 0 1px 6px #122b4e; }
+.airport-legal { pointer-events: auto; display: flex; gap: 12px; margin-top: 8px; font-size: 12px; }
+.airport-legal a, .legal-note a { color: #ffe2b0; }
+.legal-note { font-size: 12px !important; }
+@media (max-width: 760px) {
+  .airport-about { font-size: 11px; max-width: 260px; margin-top: 4px; }
+  .airport-legal { font-size: 11px; margin-top: 5px; }
+}

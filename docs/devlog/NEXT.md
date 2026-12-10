@@ -3,14 +3,48 @@
 작업을 이어받을 때(Claude든 Codex든) 이 파일부터 확인한다.
 자세한 논의/이유는 `docs/devlog/<날짜>.md`를 참고한다.
 
-## 다음 시작 지점 (2026-12-09 V2 운영 전환 직전)
+## 다음 시작 지점 (2026-12-10 저녁, 사용자 귀가 후)
 
-출시 후보 앱 코드는 `b8c268e`이고, PR #34(`v2/integration` → `main`)의 CI는 통과했다. 운영은 바뀌지 않았다(`a903fe5`). 자동 배포는 꺼져 있다(`LIGHTSAIL_AUTO_DEPLOY=false`). 절차는 [RELEASE_CHECKLIST.md](../v2/RELEASE_CHECKLIST.md), 오늘 기록은 [261209.md](261209.md)에 있다.
+코드는 `d7568f3` 기준 CI 통과 상태이고, 이후 문서만 바뀌었다(main 기준 빈 줄 검사 수정 포함). main 병합, 운영 배포, 백업 삭제는 하지 않았다. 자동 배포는 꺼져 있다. 기록은 [261210.md](261210.md)의 "외출 중 정리"에 있다.
+
+사용자가 직접 할 일(순서대로):
+
+1. ~~**Search Console TXT 등록**~~ **완료(12-10 저녁).**(AWS 불필요, 먼저 해 두면 DNS 반영을 기다리는 시간이 줄어든다). [DECISION_BRIEF 4절](../v2/legal/DECISION_BRIEF.md) 1번. 확인 버튼은 반영 뒤에 누른다.
+2. ~~**AWS 청구서 확인.**~~ **완료(12-10 저녁): Amazon Web Services Korea LLC, 처리방침 변경 없음.** 결제 권한이 있는 계정으로 Billing and Cost Management → Bills → 최근 달 → 청구 주체. 회사명만 알려 준다. Korea LLC가 아니면 병합 전에 처리방침 8절을 고친다.
+3. ~~**수동 백업 삭제 전 확인**~~ **완료(12-10 저녁): 세 조건 모두 통과, 사용자 승인으로 두 파일 삭제.**
+4. **main 병합 승인.** PR의 Required CI와 병합 뒤 Release images가 통과하면 새 SHA·digest를 기록한다.
+5. **전환 시간대 정하고 전환 승인.** RELEASE_CHECKLIST 0–7단계. 6단계 HTTPS 점검 중 Google 로그인 왕복과 휴대전화 확인은 사용자가 한다(Google은 아직 테스트 모드라 테스트 사용자 계정으로).
+6. **시행일 결정.** 공개일을 정하면 에이전트가 `effectiveDate`와 초안의 `【미정】`을 채우고 CI·배포 절차를 다시 밟는다.
+7. **Google 브랜딩 → 브랜드 인증 → 앱 게시.** DECISION_BRIEF 4절 2–6번. 테스트 사용자가 아닌 계정으로 로그인을 확인하고 결과를 알려 준다.
+
+## 다음 시작 지점 (2026-12-10 최종 정책 결정 반영, 전환 전)
+
+`v2/integration`에 처리방침과 약관 최종 문안(보호책임자 최인렬, 약관 제3조 개정)을 넣었다. V1 채팅 경로에도 연령 확인과 링크를 적용했고, 운영 절차 문서를 추가했다. main에는 아직 없다. 운영은 `a903fe5`이고 자동 배포는 꺼져 있다. 기록은 [261210.md](261210.md), 결정은 [POLICY_REVIEW.md](../v2/legal/POLICY_REVIEW.md) 1·6절에 있다.
 
 순서(각 단계는 사용자 승인 뒤):
 
-1. **병합 방법 결정.** 저장소는 squash 병합만 허용한다. 승인받은 merge commit 병합은 실패했다. 권장은 squash다. 저장소 관례이고 내용이 같으며, 문서가 가리키는 `b8c268e` 등은 `v2/integration` 이력에 남는다. 로컬에만 있는 문서 커밋(개인정보 현황, devlog)을 병합 전에 PR에 넣을지도 정한다. 넣으면 CI를 다시 기다린다(약 25분).
-2. **병합 후 확인.** `main` CI → `Release images` 성공. frontend·backend 이미지 digest를 적고, revision 라벨이 병합 SHA인지 확인한다. 배포 워크플로는 `skipped`여야 한다.
+1. **사용자 작업:** AWS 청구서로 계약 주체를 확인한다(POLICY_REVIEW 3절). 다르면 처리방침 8절을 고친다.
+2. main 병합(B안) → Release images → 새 digest를 기록한다. 12-09에 적은 `6dc32f7` 이미지는 쓰지 않는다.
+3. 새 SHA로 V2 전환(RELEASE_CHECKLIST 0–7단계). V1 방이 닫힌 시간에 한다. HTTPS에서 다음을 확인한다.
+   - `/privacy`, `/terms`
+   - 공항과 채팅(`/minimal`)의 연령 확인
+4. 수동 백업 2개: 삭제 전 확인 조건(POLICY_REVIEW 5절)을 운영에서 확인한 뒤, 승인을 받아 지운다.
+5. 일반 공개 전: 시행일을 정한다(`site.ts`의 `effectiveDate`, 초안의 `【미정】`). 그다음 Google 브랜딩, Search Console, 앱 게시를 한다(DECISION_BRIEF 4절).
+6. 출시 후 백로그
+   - 약관·방침 변경 고지 배너와 이전 버전 페이지(첫 변경 전까지)
+   - 전문가 검토(권장)
+
+## 다음 시작 지점 (2026-12-09 V2 운영 전환 직전)
+
+출시 후보 앱 코드는 `b8c268e`이고, PR #34는 `main` `6dc32f7`로 병합됐다. 운영은 바뀌지 않았다(`a903fe5`). 자동 배포는 꺼져 있다(`LIGHTSAIL_AUTO_DEPLOY=false`). 절차는 [RELEASE_CHECKLIST.md](../v2/RELEASE_CHECKLIST.md), 오늘 기록은 [261209.md](261209.md)에 있다.
+
+순서(각 단계는 사용자 승인 뒤):
+
+1. **병합 완료.** `main` `6dc32f7`(PR #34, squash). Release images 성공(3차 실행). 배포 워크플로는 `skipped`다.
+2. **전환할 이미지** (revision 라벨 `6dc32f7`)
+   - frontend `ghcr.io/inryeolchoi/breakdown-frontend@sha256:bb365dea8c6d01ca97ea289cc52d1e28cac7f63c6cdb5222283023a6d419e309`
+   - backend `ghcr.io/inryeolchoi/breakdown-backend@sha256:4d0c67c06ad574a1039aca618d4e2567c39a41c078c01f4a083196ac33d524c9`
+   - 체크리스트의 `SHA`는 `6dc32f7bd32d908d082db4244711b3cd06479356`이다.
 3. **사용자 작업**
    - 운영 `.env`에 `BREAKDOZE_PUBLIC_URL`, Google client ID·secret을 넣는다. 값은 채팅에 붙이지 않는다.
    - 정기 백업 설치를 승인한다. 잠금 없는 root 셸에서 설치한다.

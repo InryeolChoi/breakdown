@@ -12,6 +12,8 @@ import WorldView from './WorldView';
 import TravelBubbles, {TravelDialog} from './TravelBubbles';
 import TimingGame from './TimingGame';
 import {games} from './games';
+import {ageConfirmed, confirmAge} from '../legal/age';
+import {AgeCheck, LegalNote} from '../legal/AgeCheck';
 import './travel.css';
 
 const PaperPlane = dynamic(() => import('../PaperPlanePrototype'), {
@@ -34,7 +36,7 @@ const localCatalog: CatalogItem[] = destinations.map(place => ({
 type Stage = 'airport' | 'rolling' | 'ticket' | 'flight' | 'arrived';
 type Trip = Omit<TravelSession, 'destination'> & {destination: Destination};
 type PendingRoll = {key: string; subject: string};
-type Account = 'signup' | 'login' | 'profile' | 'nickname' | 'withdraw';
+type Account = 'signup' | 'login' | 'profile' | 'nickname' | 'withdraw' | 'age';
 
 function readTripKey() {
   try { return sessionStorage.getItem(activeKey); } catch { return null; }
@@ -81,6 +83,8 @@ export default function TravelApp() {
   const [feedback, setFeedback] = useState('');
   const [testOutcome, setTestOutcome] = useState<'beach' | 'home' | Slug>();
   const [ready, setReady] = useState(false);
+  // The age answer lives in storage (age.ts); this state only re-renders an open dialog once it is given.
+  const [ageOk, setAgeOk] = useState(false);
   const control = useRef<SceneControl | null>(null);
   const readGameTiming = useCallback(() => control.current?.readGameTiming(), []);
   // The roll in progress, if any. Each roll holds its own token, so only that roll can release the lock,
@@ -298,6 +302,8 @@ export default function TravelApp() {
 
   async function roll() {
     if (!ready || rollPending.current || stage !== 'airport') return;
+    // The first roll in this browser asks the age question; answering it rolls.
+    if (!ageConfirmed()) { setAccount('age'); return; }
     const lock = {};
     rollPending.current = lock;
     const generation = accountGeneration.current;
@@ -528,6 +534,8 @@ export default function TravelApp() {
       <p className="airport-location">히든라운지 국제공항</p>
       <h1>자, 떠납시다!</h1>
       <p className="airport-description">주사위 한 번, 오늘의 짧은 여행.</p>
+      <p className="airport-about">주사위로 여행지를 뽑아 3D로 둘러보고, 그곳에 하루 동안 떠 있는 짧은 글을 남기는 쉼터예요.</p>
+      <nav className="airport-legal" aria-label="약관과 정책"><a href="/terms">이용약관</a><a href="/privacy">개인정보 처리방침</a></nav>
     </section>}
 
     {!arrived && <aside className="airport-board" data-open={board}>
@@ -653,6 +661,9 @@ export default function TravelApp() {
           setNotice('계정이 바뀌어 이전 탈퇴 요청을 취소했어요.');
           void refreshAccount().catch(() => undefined);
         }} onDone={() => leaveAccount('탈퇴했어요. 남긴 비눗방울과 여행 기록을 지웠어요.')}/> :
+      account === 'age' ? <AgeCheck formClass="travel-form" primaryClass="travel-primary" secondaryClass="travel-control" onConfirm={() => { confirmAge(); setAgeOk(true); setAccount(undefined); void roll(); }}/> :
+      (account === 'signup' || account === 'login') && !(ageOk || ageConfirmed()) ?
+        <AgeCheck formClass="travel-form" primaryClass="travel-primary" secondaryClass="travel-control" onConfirm={() => { confirmAge(); setAgeOk(true); }}/> :
       (account === 'signup' || account === 'login') && travelApi.demoAccount ?
         <AccountForm mode={account} onDone={async () => { setAccount(undefined); await refreshAccount().catch(() => undefined); }}/> :
       account === 'login' ? <LoginOptions providers={providers} onDone={async newMember => {
@@ -667,6 +678,7 @@ export default function TravelApp() {
 
 function accountTitle(account: Account) {
   const demo = !!travelApi.demoAccount;
+  if (account === 'age' || ((account === 'signup' || account === 'login') && !ageConfirmed())) return '이용 연령 확인';
   return account === 'profile' ? (demo ? '체험 계정' : '내 계정') : account === 'nickname' ? '닉네임 설정' :
     account === 'withdraw' ? '회원 탈퇴' : account === 'signup' ? '회원가입 체험' : demo ? '로그인 체험' : '로그인';
 }
@@ -686,6 +698,7 @@ function AccountForm({mode, onDone}: {mode: 'login' | 'signup'; onDone: (member:
     <input id="travel-nickname" autoFocus maxLength={24} required value={nickname} onChange={event => setNickname(event.target.value)}/>
     {error && <p role="alert">{error}</p>}
     <button className="travel-primary" disabled={!nickname.trim()}>{mode === 'login' ? '체험 로그인' : '체험 회원으로 시작'}</button>
+    <LegalNote/>
   </form>;
 }
 
@@ -710,6 +723,7 @@ function LoginOptions({providers, onDone}: {providers: string[]; onDone: (newMem
       <button className="travel-control" disabled={!subject.trim()}>개발용 로그인</button>
     </form>}
     {error && <p role="alert">{error}</p>}
+    <LegalNote/>
   </div>;
 }
 

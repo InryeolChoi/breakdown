@@ -65,6 +65,7 @@ V1_BROWSER = (
     "mail plane finishes five deliveries and returns home",
     "mail plane warns before getting caught and can restart",
     "a failed report stays readable and preserves the reason for retry",
+    "a chat room asks the age question before the anonymous user is created and links the policies",
 )
 LIVE_PRODUCTION_BROWSER = (
     "첫 접속에서 쿠키를 받고 전체 여행지 전광판에 잠금이 보이며 개발 로그인은 없다",
@@ -101,6 +102,9 @@ LIVE_DEVELOPMENT_BROWSER = (
 MOCK_BROWSER = (
     "public travel reaches Quy Nhon and returns to the airport",
     "a cancelled flight reaches the room and returns to the airport",
+    "the first roll asks the age question once and an under-14 answer does not roll",
+    "login asks the age question first and links the terms and the privacy policy",
+    "the airport describes the service and links the terms and the privacy policy",
 )
 
 mode, *paths = sys.argv[1:]

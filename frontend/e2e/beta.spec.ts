@@ -168,6 +168,50 @@ test('a room sign opens bubbles and the cafe exit returns to the shelf', async (
   await expect(page.getByRole('button', {name: '채팅', exact: true})).toBeFocused();
 });
 
+test.describe('chat age question', () => {
+  // An empty browser: no age answer stored yet (playwright.config.ts stores one for the other scenarios).
+  test.use({storageState: {cookies: [], origins: []}});
+
+  test('a chat room asks the age question before the anonymous user is created and links the policies', async ({page}) => {
+    await page.route('**/api/rooms', route => route.fulfill({json: [{id: 2, name: '저녁메뉴방', openAt: '16:00', closeAt: '17:30'}]}));
+    let created = 0;
+    await page.route('**/api/anonymoususer', route => {
+      created++;
+      return route.fulfill({json: {id: 1, nickname: '도란오리', status: 'ACTIVE'}});
+    });
+    await page.routeWebSocket('**/ws/rooms/2', () => {});
+
+    await page.goto('/minimal');
+    const policies = page.getByRole('navigation', {name: '약관과 정책'});
+    await expect(policies.getByRole('link', {name: '이용약관'})).toHaveAttribute('href', '/terms');
+    await expect(policies.getByRole('link', {name: '개인정보 처리방침'})).toHaveAttribute('href', '/privacy');
+    await page.getByRole('button', {name: '채팅', exact: true}).click();
+    const dinner = page.getByRole('button', {name: '저녁메뉴방 입장', exact: true});
+
+    await dinner.click();
+    const question = page.getByRole('dialog', {name: '이용 연령 확인'});
+    await expect(question).toContainText('만 14세 이상만 이용할 수 있어요.');
+    await expect(question.getByRole('link', {name: '이용약관'})).toHaveAttribute('target', '_blank');
+    await question.getByRole('button', {name: '만 14세 미만이에요'}).click();
+    await expect(question.getByRole('alert')).toHaveText('만 14세 미만은 이용할 수 없어요.');
+    await expect(question.getByRole('button', {name: '만 14세 이상이에요'})).toHaveCount(0);
+    await question.getByRole('button', {name: '닫기'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(created).toBe(0);
+    expect(await page.evaluate(() => localStorage.getItem('breakdoze-age-confirmed'))).toBeNull();
+
+    await dinner.click();
+    await page.getByRole('dialog', {name: '이용 연령 확인'}).getByRole('button', {name: '만 14세 이상이에요'}).click();
+    await expect(page.getByRole('heading', {name: '저녁메뉴방'})).toBeVisible();
+    expect(created).toBe(1);
+    expect(await page.evaluate(() => localStorage.getItem('breakdoze-age-confirmed'))).toBe('true');
+
+    // The spatial café shows the same links.
+    await page.goto('/spatial');
+    await expect(page.getByRole('navigation', {name: '약관과 정책'}).getByRole('link', {name: '개인정보 처리방침'})).toBeVisible();
+  });
+});
+
 test('both bubbles pop on contact while a distant bubble stays visible', async ({page}) => {
   await page.setViewportSize({width: 360, height: 620});
   await page.route('**/api/rooms', route => route.fulfill({
