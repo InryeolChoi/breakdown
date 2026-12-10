@@ -3,6 +3,20 @@
 작업을 이어받을 때(Claude든 Codex든) 이 파일부터 확인한다.
 자세한 논의/이유는 `docs/devlog/<날짜>.md`를 참고한다.
 
+## 다음 시작 지점 (2026-12-11 링크 미리보기·파비콘 배포)
+
+운영은 `7d44581`(PR #36: OG 이미지, 여행 파비콘)이다. `release state consistent: 7d44581…`. 자동 배포는 꺼져 있다. 기록은 [261211.md](261211.md).
+
+- **이미지 이름이 바뀌었다.** 저장소 이름이 `breakdown` → `breakdoze`로 바뀌어 Release images가 `ghcr.io/inryeolchoi/breakdoze-{frontend,backend}`로 게시한다(공개 pull 가능 확인).
+  - frontend `ghcr.io/inryeolchoi/breakdoze-frontend@sha256:f9cc132f4e6aaffeadb2e5825311abfe0ed58fb0016e52881766053391b4119c`
+  - backend `ghcr.io/inryeolchoi/breakdoze-backend@sha256:3fad16ac6acfa8eec202907f2c2e84109f0192625cb9d7b798734be9a3afdcc5`
+  - 롤백 대상(직전): `ba75dad`, frontend `…breakdown-frontend@sha256:373c3755…`, backend `…breakdown-backend@sha256:fa5e2304…`(전체 값은 아래 12-10 절).
+- **저장소 이름 변경의 남은 일**
+  - 자동 배포 서버 스크립트 `scripts/deploy-verified-release.py`의 `REPO = "InryeolChoi/breakdown"`이 옛 이름이라 새 이미지를 거부한다. 자동 배포를 다시 켜기 전에 고친다(아래 자동 배포 재개 항목에 추가).
+  - 로컬 `origin`은 옛 주소다(GitHub가 넘겨 준다). `git remote set-url origin https://github.com/InryeolChoi/breakdoze.git`은 사용자 확인 뒤 한다.
+- **CI의 Maven 429가 잦다.** 이번에 push CI, Release images에서 다시 났다(재실행 한 번씩으로 통과). 같은 시각에 여러 실행이 의존성을 받으면 Maven Central이 막는다. 후속: Gradle 의존성 캐시나 실행 수 줄이기를 검토한다.
+- 배포 후 사용자 확인: 카카오 공유 디버거로 `https://breakdoze.com` 캐시 초기화 → 카카오톡, 디스코드, 스레드, Fairy에 링크 붙여 보기.
+
 ## 다음 시작 지점 (2026-12-10 V2 운영 전환 완료)
 
 운영이 V2(`ba75dad`)로 바뀌었다. `active.json`, `.env`, 실행 중인 이미지, 릴리스 파일이 모두 `ba75dad`를 가리킨다(`release state consistent`). 첫 화면은 V2 공항이고, V1 채팅(`/minimal`, `/spatial`)과 메일 비행기는 주소로 그대로 열린다. 자동 배포는 꺼져 있다. 기록은 [261210.md](261210.md)의 "V2 운영 전환"에 있다.
@@ -16,6 +30,7 @@
 3. 그다음 Google 브랜딩 → 브랜드 인증 → 앱 게시(DECISION_BRIEF 4절 2–6번). Search Console 확인은 끝났다.
 4. 결정됨(12-10): V1은 지금처럼 둔다(공항에 입구 없음, 주소로만). PR #30은 닫고 내용을 `v2/integration`으로 옮겼다(다음 main 병합에 포함).
 5. **자동 배포 재개(12-11 결정한 순서).** 시행일 배포와 Google 공개까지는 끈 채로 수동 배포한다. 그 뒤 V2 수정을 시작하기 전에 다음을 끝내고 다시 켠다. 자세한 이유는 [261211.md](261211.md).
+   0. `deploy-verified-release.py`의 `REPO`를 새 저장소 이름(`InryeolChoi/breakdoze`)으로 바꾼다(이미지 이름 `breakdoze-*`).
    1. 자동 배포(`scripts/deploy-verified-release.py`)가 이미지 교체 뒤 `.env` 이미지 값과 `active.json`도 갱신하게 한다. `scripts/release-state.sh`의 `set-images`·`record`와 같은 방식(임시 파일, fsync, rename)을 쓴다.
    2. 열린 채팅방이 있으면 배포를 거부하는 조건은 유지한다(V1 방은 저녁에 열린다). 거부되면 방이 닫힌 뒤 배포 워크플로를 다시 실행한다. 이 불편을 받아들일지 사용자가 정한다.
    3. 격리 리허설로 자동 배포 한 번 뒤 `release-state.sh check`가 일치하는지 확인한다. 그다음 `LIGHTSAIL_AUTO_DEPLOY=true`(사용자 승인).
