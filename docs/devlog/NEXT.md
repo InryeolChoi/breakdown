@@ -3,6 +3,17 @@
 작업을 이어받을 때(Claude든 Codex든) 이 파일부터 확인한다.
 자세한 논의/이유는 `docs/devlog/<날짜>.md`를 참고한다.
 
+## 다음 시작 지점 (2026-12-11 시행일 배포)
+
+운영은 `4f7c539`(PR #38: 처리방침·약관 시행일 2026-12-11)다. `release state consistent: 4f7c539…`. 자동 배포는 꺼져 있다. 기록은 [261211.md](261211.md)의 "시행일 2026-12-11".
+
+- 이미지: frontend `ghcr.io/inryeolchoi/breakdoze-frontend@sha256:1b670433754a36084148ffdf3d82975a2ef648e51374efb5cb67d03eeaa5150a`, backend `ghcr.io/inryeolchoi/breakdoze-backend@sha256:d9520cfb245aaba63a5837b6c2ec3087a7165db89502f6cb27a0e83d44009258`. 롤백 대상(직전)은 `7d44581`(아래 절의 이미지). 배포 직전 백업 `breakground-20261211T132623Z.dump`.
+- **남은 일(사용자가 저녁에 집에서):**
+  1. Google 브랜딩 → 브랜드 인증 → 앱 게시(DECISION_BRIEF 4절 2–6번). 시행일 조건은 이제 충족했다.
+  2. 자동 배포 재개(아래 12-10 절 5번의 0–3). 서버의 `/usr/local/libexec/breakground-deploy-release`에 새 사본 설치가 0번이다.
+- **가끔 실패하는 테스트.** `e2e/beta.spec.ts:308`(V1 신고 실패 후 재시도)이 문서만 바꾼 `3dfc3e9`의 push CI에서 한 번 실패했다. 재시도 제출 뒤 신고 창이 5초 안에 닫히지 않았다. 같은 코드가 앞뒤 실행 다섯 번에서는 통과했다. 테스트는 그대로 두고, 다시 나면 원인을 조사한다.
+- **운영 SSH 도우미 주의.** Lightsail 접속 정보의 `hostKeys[].publicKey`는 알고리즘 없이 키만, `certKey`는 `ecdsa-sha2-nistp256-cert-v01@openssh.com …` 형식이다. 인증서는 받은 그대로 쓴다.
+
 ## 다음 시작 지점 (2026-12-11 링크 미리보기·파비콘 배포)
 
 운영은 `7d44581`(PR #36: OG 이미지, 여행 파비콘)이다. `release state consistent: 7d44581…`. 자동 배포는 꺼져 있다. 기록은 [261211.md](261211.md).
