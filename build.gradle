@@ -43,3 +43,11 @@ dependencies {
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+// Docker builds resolve dependencies in their own cached layer, so a source-only change
+// does not download every jar from Maven Central again (its 429 limit fails CI builds).
+tasks.register('downloadDependencies') {
+	def classpaths = files(configurations.compileClasspath, configurations.runtimeClasspath, configurations.annotationProcessor)
+	inputs.files(classpaths)
+	doLast { classpaths.files }
+}

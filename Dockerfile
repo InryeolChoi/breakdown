@@ -2,6 +2,7 @@ FROM eclipse-temurin:21-jdk AS build
 WORKDIR /app
 COPY gradlew build.gradle settings.gradle ./
 COPY gradle ./gradle
+RUN ./gradlew --no-daemon downloadDependencies
 COPY src/main ./src/main
 RUN ./gradlew --no-daemon bootJar
 
