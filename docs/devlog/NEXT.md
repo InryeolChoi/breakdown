@@ -15,7 +15,8 @@
   - 로컬 `origin`을 `https://github.com/InryeolChoi/breakdoze.git`으로 바꿨다(저장소 설정이라 메인 체크아웃에도 적용).
   - `scripts/deploy-verified-release.py`, `scripts/prepare-lightsail-release.py`의 `REPO`를 `InryeolChoi/breakdoze`로 고쳤다. **서버에 설치된 사본 `/usr/local/libexec/breakground-deploy-release`는 아직 옛 이름이다.** 자동 배포를 다시 켤 때 새 사본을 설치한다(아래 자동 배포 재개 0번).
 - **CI의 Maven 429 대책(12-11).** 429는 백엔드 이미지 빌드(`./gradlew bootJar`가 캐시 없이 모든 jar를 받음)에서 났다. Dockerfile에 의존성만 받는 층(`downloadDependencies`)을 따로 두고, CI 이미지 빌드는 buildx + GitHub Actions 층 캐시(`scope=image-<service>`)를 읽고 쓴다. Release images는 main에서 CI가 쓴 캐시를 읽기만 한다. 로컬에서 의존성 층만으로 `bootJar --offline`이 네트워크 없이 성공함을 확인했다. 그래도 429가 나면 기존 규칙대로 원인 확인 후 한 번 재실행한다.
-- 배포 후 사용자 확인: 카카오 공유 디버거로 `https://breakdoze.com` 캐시 초기화 → 카카오톡, 디스코드, 스레드, Fairy에 링크 붙여 보기.
+- **PR #37 병합(12-11, 사용자 승인).** main `7dac117`. PR CI의 Spring job이 Maven 429로 한 번 실패했다(`build.gradle`이 바뀌어 setup-java Gradle 캐시 키가 새로 생김). 로그로 확인하고 한 번 재실행해 통과. main CI, Release images 성공, 배포 워크플로 `skipped`. Release의 백엔드 `downloadDependencies` 층과 프런트 `npm ci` 층이 `CACHED`였다(Maven Central 호출 없음). 앱 코드는 `7d44581`과 같아서 운영 반영은 하지 않는다. 이미지: frontend `ghcr.io/inryeolchoi/breakdoze-frontend@sha256:87413afb312263db1c91871ddad06f22142b635be5b3ffaad0b69566f372e162`, backend `ghcr.io/inryeolchoi/breakdoze-backend@sha256:605a8475e747b241f97c6bc2ee9df222f2c4d92e35b8ec147ffd1855ce7426d9`.
+- ~~배포 후 사용자 확인: 카카오 캐시 초기화, 카카오톡·디스코드·스레드·Fairy 미리보기~~ **완료(12-11, 사용자 확인).**
 
 ## 다음 시작 지점 (2026-12-10 V2 운영 전환 완료)
 

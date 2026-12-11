@@ -10,4 +10,4 @@ export const operator = {
 } as const;
 
 /** ISO date (YYYY-MM-DD) of the general opening; null while the documents are drafts. */
-export const effectiveDate: string | null = null;
+export const effectiveDate: string | null = '2026-12-11';
