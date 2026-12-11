@@ -78,10 +78,6 @@ def fetch(origin, path):
         return response.read(512_000)
 
 
-def require_closed_rooms(origin):
-    require(json.loads(fetch(origin, "/api/rooms")) == [], "A chat room is open or the room API is invalid")
-
-
 def atomic_json(path, payload):
     with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as tmp:
         name = tmp.name
@@ -89,6 +85,38 @@ def atomic_json(path, payload):
         tmp.flush()
         os.fsync(tmp.fileno())
     os.replace(name, path)
+
+
+def atomic_bytes(path, data):
+    """Replace path keeping its mode and owner, as scripts/release-state.sh set-images does."""
+    status = path.stat()
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        name = tmp.name
+        tmp.write(data)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.chmod(name, status.st_mode & 0o777)
+    if os.geteuid() == 0:
+        os.chown(name, status.st_uid, status.st_gid)
+    os.replace(name, path)
+
+
+def env_with_images(original, images):
+    """The .env text with only the two image references set; every other line is kept as is."""
+    wanted = {f"BREAKGROUND_{service.upper()}_IMAGE": ref for service, ref in images.items()}
+    lines, seen = [], set()
+    for line in original.decode().splitlines(keepends=True):
+        name = line.split("=", 1)[0]
+        if name in wanted:
+            line = f"{name}={wanted[name]}\n"
+            seen.add(name)
+        lines.append(line)
+    for name in wanted:
+        if name not in seen:
+            if lines and not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+            lines.append(f"{name}={wanted[name]}\n")
+    return "".join(lines).encode()
 
 
 def compose(project, override):
@@ -136,7 +164,6 @@ def deploy(project, state, origin, sha, images, backup, current):
     require(not failed.exists() or json.loads(failed.read_text())["sha"] != sha,
             "This SHA failed a previous deployment. Investigate before clearing failed.json")
     check_changes(project, current["sha"], sha)
-    require_closed_rooms(origin)
     check_backup(backup)
     for ref in images.values():
         run("docker", "pull", ref, timeout=300)
@@ -155,14 +182,19 @@ def deploy(project, state, origin, sha, images, backup, current):
                     "Running rollback image is unavailable")
         protected = container_ids(command, PROTECTED_SERVICES)
         expected = {service: image_id(ref) for service, ref in images.items()}
-        require_closed_rooms(origin)
+        env_file = project / ".env"
+        original_env = env_file.read_bytes()
         atomic_json(journal, {"candidate": sha, "previous": current["sha"], "rollback_images": previous})
         try:
             switch_images(command, images, expected, protected, origin)
+            # .env and active.json name the new images, so release-state.sh check stays consistent.
+            atomic_bytes(env_file, env_with_images(original_env, images))
             atomic_json(state / "active.json", {"sha": sha, "images": images})
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             print(f"Deployment {sha} failed. Restoring {current['sha']}", flush=True)
             switch_images(command, previous, previous, protected, origin)
+            if env_file.read_bytes() != original_env:
+                atomic_bytes(env_file, original_env)
             atomic_json(failed, {"sha": sha, "restored_sha": current["sha"]})
             journal.unlink()
             raise

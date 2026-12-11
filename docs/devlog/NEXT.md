@@ -3,6 +3,17 @@
 작업을 이어받을 때(Claude든 Codex든) 이 파일부터 확인한다.
 자세한 논의/이유는 `docs/devlog/<날짜>.md`를 참고한다.
 
+## 다음 시작 지점 (2026-12-11 시행일 배포)
+
+운영은 `4f7c539`(PR #38: 처리방침·약관 시행일 2026-12-11)다. `release state consistent: 4f7c539…`. 자동 배포는 꺼져 있다. 기록은 [261211.md](261211.md)의 "시행일 2026-12-11".
+
+- 이미지: frontend `ghcr.io/inryeolchoi/breakdoze-frontend@sha256:1b670433754a36084148ffdf3d82975a2ef648e51374efb5cb67d03eeaa5150a`, backend `ghcr.io/inryeolchoi/breakdoze-backend@sha256:d9520cfb245aaba63a5837b6c2ec3087a7165db89502f6cb27a0e83d44009258`. 롤백 대상(직전)은 `7d44581`(아래 절의 이미지). 배포 직전 백업 `breakground-20261211T132623Z.dump`.
+- **남은 일(사용자가 저녁에 집에서):**
+  1. ~~Google 브랜딩 → 브랜드 인증 → 앱 게시~~ **완료(12-11).** 브랜드 인증 통과, 앱이 프로덕션으로 게시됐고 테스트 사용자가 아닌 계정으로 로그인을 확인했다(사용자).
+  2. 자동 배포 재개(아래 12-10 절 5번의 0–3). 서버의 `/usr/local/libexec/breakground-deploy-release`에 새 사본 설치가 0번이다.
+- **가끔 실패하는 테스트.** `e2e/beta.spec.ts:308`(V1 신고 실패 후 재시도)이 문서만 바꾼 `3dfc3e9`의 push CI에서 한 번 실패했다. 재시도 제출 뒤 신고 창이 5초 안에 닫히지 않았다. 같은 코드가 앞뒤 실행 다섯 번에서는 통과했다. 테스트는 그대로 두고, 다시 나면 원인을 조사한다.
+- **운영 SSH 도우미 주의.** Lightsail 접속 정보의 `hostKeys[].publicKey`는 알고리즘 없이 키만, `certKey`는 `ecdsa-sha2-nistp256-cert-v01@openssh.com …` 형식이다. 인증서는 받은 그대로 쓴다.
+
 ## 다음 시작 지점 (2026-12-11 링크 미리보기·파비콘 배포)
 
 운영은 `7d44581`(PR #36: OG 이미지, 여행 파비콘)이다. `release state consistent: 7d44581…`. 자동 배포는 꺼져 있다. 기록은 [261211.md](261211.md).
@@ -32,9 +43,9 @@
 4. 결정됨(12-10): V1은 지금처럼 둔다(공항에 입구 없음, 주소로만). PR #30은 닫고 내용을 `v2/integration`으로 옮겼다(다음 main 병합에 포함).
 5. **자동 배포 재개(12-11 결정한 순서).** 시행일 배포와 Google 공개까지는 끈 채로 수동 배포한다. 그 뒤 V2 수정을 시작하기 전에 다음을 끝내고 다시 켠다. 자세한 이유는 [261211.md](261211.md).
    0. ~~`REPO`를 새 저장소 이름으로 바꾼다.~~ 코드는 고쳤다(12-11). 서버의 `/usr/local/libexec/breakground-deploy-release`에 새 사본을 설치한다(root 소유, 배포 계정 쓰기 금지).
-   1. 자동 배포(`scripts/deploy-verified-release.py`)가 이미지 교체 뒤 `.env` 이미지 값과 `active.json`도 갱신하게 한다. `scripts/release-state.sh`의 `set-images`·`record`와 같은 방식(임시 파일, fsync, rename)을 쓴다.
-   2. 열린 채팅방이 있으면 배포를 거부하는 조건은 유지한다(V1 방은 저녁에 열린다). 거부되면 방이 닫힌 뒤 배포 워크플로를 다시 실행한다. 이 불편을 받아들일지 사용자가 정한다.
-   3. 격리 리허설로 자동 배포 한 번 뒤 `release-state.sh check`가 일치하는지 확인한다. 그다음 `LIGHTSAIL_AUTO_DEPLOY=true`(사용자 승인).
+   1. ~~자동 배포가 `.env` 이미지 값과 `active.json`도 갱신~~ **코드 완료(12-11).** 실패하면 `.env`도 되돌린다. 테스트 14개.
+   2. **결정(12-11): 열린 채팅방 조건을 없앤다.** 채팅 중인 사람은 교체 때 몇 초 끊길 수 있다.
+   3. 격리 리허설 대신: 이 수정을 main에 병합하고 서버 사본을 설치한 뒤, 배포 워크플로를 수동 실행(`workflow_dispatch`, 변수와 무관)해 실제 자동 배포 경로로 한 번 배포하고 `release-state.sh check`가 일치하는지 본다. 바뀐 것이 스크립트뿐이라 앱 코드는 같다. 그다음 `LIGHTSAIL_AUTO_DEPLOY=true`(사용자 승인).
    - 그 전에 급한 코드 수정이 생기면 체크리스트의 짧은 수동 절차(0·1·2·3(Flyway 확인 생략)·5·6·7단계, 약 10–15분)로 배포한다. DB·Compose·Caddy가 바뀌면 자동 배포를 켠 뒤에도 항상 수동이다.
 6. 출시 후 백로그: 약관·방침 변경 고지 배너, 전문가 검토(권장).
 
