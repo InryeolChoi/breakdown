@@ -6,7 +6,7 @@ import subprocess
 import sys
 from zipfile import ZipFile
 
-REPO = "InryeolChoi/breakdown"
+REPO = "InryeolChoi/breakdoze"
 
 
 def require(condition, message):

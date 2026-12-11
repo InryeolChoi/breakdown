@@ -11,7 +11,7 @@ import tempfile
 import time
 from urllib.request import urlopen
 
-REPO = "InryeolChoi/breakdown"
+REPO = "InryeolChoi/breakdoze"
 GITHUB = f"https://github.com/{REPO}.git"
 REGISTRY = f"ghcr.io/{REPO.lower()}"
 APPS = ("frontend", "backend")

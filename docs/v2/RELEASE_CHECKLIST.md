@@ -41,7 +41,7 @@ SHA=<main에 병합된 릴리스 SHA, 40자>
 # 자동 배포와 같은 잠금. 이 셸이 끝날 때까지 잡는다. 실패하면 다른 배포가 진행 중이니 멈춘다.
 exec 9>>"$STATE/deploy.lock" && flock -n 9 || echo "STOP: another deployment holds the lock"
 # 릴리스 이력을 받아 오고, 릴리스 SHA가 main에 있는지 확인한다(자동 배포와 같은 fetch).
-git -C $P fetch --no-tags https://github.com/InryeolChoi/breakdown.git refs/heads/main
+git -C $P fetch --no-tags https://github.com/InryeolChoi/breakdoze.git refs/heads/main   # 2026-12-11 저장소 이름 변경
 git -C $P merge-base --is-ancestor $SHA FETCH_HEAD && git -C $P merge-base --is-ancestor $PREV $SHA
 # 도우미 스크립트는 검토된 릴리스 커밋에서 꺼낸다.
 git -C $P show $SHA:scripts/release-state.sh > /root/release-state.sh
@@ -137,8 +137,8 @@ ls -li /var/backups/breakground
 ```sh
 $R place-files $SHA            # compose.production.yml, Caddyfile, limit-db-roles.sql을 릴리스 SHA의 것으로
 $C config --quiet              # 공개 URL이 없으면 여기서 멈춘다(.env에 BREAKDOZE_PUBLIC_URL)
-NEW_FRONTEND=ghcr.io/inryeolchoi/breakdown-frontend@sha256:<frontend>
-NEW_BACKEND=ghcr.io/inryeolchoi/breakdown-backend@sha256:<backend>
+NEW_FRONTEND=ghcr.io/inryeolchoi/breakdoze-frontend@sha256:<frontend>   # 2026-12-11부터 breakdoze-*
+NEW_BACKEND=ghcr.io/inryeolchoi/breakdoze-backend@sha256:<backend>
 docker pull $NEW_FRONTEND && docker pull $NEW_BACKEND
 docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' $NEW_FRONTEND $NEW_BACKEND
 ```
