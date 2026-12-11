@@ -68,6 +68,13 @@ class DeployTest(unittest.TestCase):
         self.state = Path(tmp.name)
         self.current = {"sha": PREVIOUS, "images": PREVIOUS_IMAGES}
         deployment.atomic_json(self.state / "active.json", self.current)
+        self.env = self.state / ".env"
+        self.env_text = ("POSTGRES_PASSWORD=keep-me\n"
+                         f"BREAKGROUND_FRONTEND_IMAGE={PREVIOUS_IMAGES['frontend']}\n"
+                         f"BREAKGROUND_BACKEND_IMAGE={PREVIOUS_IMAGES['backend']}\n"
+                         "BREAKDOZE_PUBLIC_URL=https://breakground.test")
+        self.env.write_text(self.env_text)
+        self.env.chmod(0o600)
         mocks = {
             "check_changes": None,
             "check_backup": None,
@@ -85,12 +92,12 @@ class DeployTest(unittest.TestCase):
         deployment.deploy(self.state, self.state, "https://breakground.test", CANDIDATE, IMAGES,
                           self.state / "db.dump", self.current)
 
-    def test_open_room_prevents_a_pull(self):
+    def test_open_room_does_not_block_a_release(self):
+        # Decided 2026-12-11: an open V1 chat room no longer holds a release back.
         self.fetch.return_value = b'[{"id":1}]'
-        with self.assertRaisesRegex(ValueError, "room is open"):
-            self.deploy()
-        self.run.assert_not_called()
-        self.switch_images.assert_not_called()
+        self.deploy()
+        self.switch_images.assert_called_once()
+        self.assertEqual(json.loads((self.state / "active.json").read_text())["sha"], CANDIDATE)
 
     def test_mismatched_image_revision_blocks_switch(self):
         self.run.return_value = PREVIOUS.encode()
@@ -105,12 +112,38 @@ class DeployTest(unittest.TestCase):
         self.assertFalse((self.state / "pending.json").exists())
         self.switch_images.assert_called_once()
 
+    def test_healthy_candidate_sets_only_the_env_image_lines(self):
+        self.deploy()
+        self.assertEqual(self.env.read_text().splitlines(), [
+            "POSTGRES_PASSWORD=keep-me",
+            f"BREAKGROUND_FRONTEND_IMAGE={IMAGES['frontend']}",
+            f"BREAKGROUND_BACKEND_IMAGE={IMAGES['backend']}",
+            "BREAKDOZE_PUBLIC_URL=https://breakground.test",
+        ])
+        self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+
+    def test_failed_record_restores_env_and_containers(self):
+        write = deployment.atomic_json
+
+        def fail_on_active(path, payload):
+            if path.name == "active.json":
+                raise OSError("disk full")
+            write(path, payload)
+
+        with patch.object(deployment, "atomic_json", side_effect=fail_on_active):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                self.deploy()
+        self.assertEqual(self.env.read_text(), self.env_text)
+        self.assertEqual(self.switch_images.call_args.args[1], PREVIOUS_IMAGES)
+        self.assertEqual(json.loads((self.state / "active.json").read_text()), self.current)
+
     def test_failed_health_check_restores_both_preexisting_images(self):
         self.switch_images.side_effect = [RuntimeError("unhealthy"), None]
         with self.assertRaisesRegex(RuntimeError, "unhealthy"):
             self.deploy()
         self.assertEqual(self.switch_images.call_args.args[1], PREVIOUS_IMAGES)
         self.assertEqual(json.loads((self.state / "active.json").read_text()), self.current)
+        self.assertEqual(self.env.read_text(), self.env_text)
         self.assertFalse((self.state / "pending.json").exists())
         with self.assertRaisesRegex(ValueError, "failed a previous deployment"):
             self.deploy()
