@@ -3,12 +3,12 @@
 작업을 이어받을 때(Claude든 Codex든) 이 파일부터 확인한다.
 자세한 논의/이유는 `docs/devlog/<날짜>.md`를 참고한다.
 
-## 다음 시작 지점 (2026-12-13 자동 배포 시험 성공 → 켜기 승인 대기)
+## 다음 시작 지점 (2026-12-13 자동 배포 켜짐)
 
 운영은 `6d523ae`(자동 배포 경로로 시험 배포, `release state consistent`)다. 기록은 [261213.md](261213.md).
 
 - 시험 성공: 백엔드 19.7초에 healthy, API 약 23초 중단, 데이터 그대로, `.env` 이미지 두 줄만 변경, `SPRING_FLYWAY_ENABLED=false`(설계대로, 다음 수동 배포 때 원래대로).
-- **남은 일.** 사용자 최종 승인 뒤 `LIGHTSAIL_AUTO_DEPLOY=true`.
+- **자동 배포 켜짐(사용자 최종 승인, 00:26 KST).** `LIGHTSAIL_AUTO_DEPLOY=true`. 이제 main 병합 → CI → Release images 성공 시 자동으로 배포된다. 배포마다 API 약 20초 중단과 로그인 세션 유실이 생기므로, 이용자가 많은 시간에는 main 병합 시점을 고른다. DB·설정 파일 변경(`MANUAL_PATHS`)은 자동 배포가 거부하고 수동 절차로 한다.
 - **사고 후속.** 점검 출력에 `SPRING_FLYWAY_PASSWORD`가 노출됐다. 교체 여부와 시점은 사용자 결정(운영 DB 변경).
 
 ## 다음 시작 지점 (2026-12-12 자동 배포 시험 실패 → 대기 시간 수정 PR)
