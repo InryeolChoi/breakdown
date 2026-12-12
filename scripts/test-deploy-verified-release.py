@@ -157,6 +157,130 @@ class DeployTest(unittest.TestCase):
             self.deploy()
 
 
+class FakeHost:
+    """Containers that become ready after some polls, or crash, per image set; a clock that sleep advances."""
+
+    def __init__(self, plans):
+        self.plans = plans  # frontend image -> ("ready", polls) | ("crash", polls) | ("never", 0)
+        self.clock = 0.0
+        self.ups = []
+        self.images = None
+
+    def run(self, *args, env=None, timeout=60):
+        if "up" in args:
+            self.images = {s: env[f"BREAKGROUND_{s.upper()}_IMAGE"] for s in deployment.APPS}
+            self.ups.append(self.images)
+            self.polls = 0
+            return b""
+        return CANDIDATE.encode()  # docker pull and the revision label
+
+    def plan(self):
+        return self.plans[self.images["frontend"]]
+
+    def app_problem(self, command):
+        self.polls += 1
+        kind, polls = self.plan()
+        return "backend container is restarting (restarts 1, health starting)" if kind == "crash" and self.polls > polls else None
+
+    def fetch(self, origin, path):
+        kind, polls = self.plan()
+        if kind != "ready" or self.polls <= polls:
+            raise OSError("502 Bad Gateway")
+        return b"[]"
+
+    def running_images(self, command):
+        return dict(self.images) if self.images else dict(PREVIOUS_IMAGES)
+
+    def sleep(self, seconds):
+        self.clock += seconds
+
+
+class HealthWaitTest(unittest.TestCase):
+    """The real switch_images wait, for a new release and for the rollback."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = Path(tmp.name)
+        self.current = {"sha": PREVIOUS, "images": PREVIOUS_IMAGES}
+        deployment.atomic_json(self.state / "active.json", self.current)
+        self.env = self.state / ".env"
+        self.env_text = (f"BREAKGROUND_FRONTEND_IMAGE={PREVIOUS_IMAGES['frontend']}\n"
+                         f"BREAKGROUND_BACKEND_IMAGE={PREVIOUS_IMAGES['backend']}\n")
+        self.env.write_text(self.env_text)
+
+    def deploy(self, candidate, rollback):
+        host = FakeHost({IMAGES["frontend"]: candidate, PREVIOUS_IMAGES["frontend"]: rollback})
+        clock = SimpleNamespace(monotonic=lambda: host.clock, sleep=host.sleep, time=deployment.time.time)
+        with patch.object(deployment, "time", clock), \
+             patch.object(deployment, "run", side_effect=host.run), \
+             patch.object(deployment, "app_problem", side_effect=host.app_problem), \
+             patch.object(deployment, "fetch", side_effect=host.fetch), \
+             patch.object(deployment, "running_images", side_effect=host.running_images), \
+             patch.object(deployment, "container_ids", return_value={"postgres": "1" * 64, "gateway": "2" * 64}), \
+             patch.object(deployment, "image_id", side_effect=lambda ref: ref), \
+             patch.object(deployment, "check_changes"), patch.object(deployment, "check_backup"):
+            try:
+                deployment.deploy(self.state, self.state, "https://breakground.test", CANDIDATE, IMAGES,
+                                  self.state / "db.dump", self.current)
+            finally:
+                self.host = host
+
+    def active(self):
+        return json.loads((self.state / "active.json").read_text())
+
+    def test_slow_start_within_the_limit_is_deployed_without_waiting_longer(self):
+        self.deploy(("ready", 15), ("ready", 0))  # ready after 30 s, like an 18 s Spring start plus margin
+        self.assertEqual(self.active(), {"sha": CANDIDATE, "images": IMAGES})
+        self.assertEqual(self.host.ups, [IMAGES])
+        self.assertEqual(self.host.clock, 30)
+        self.assertIn(f"BREAKGROUND_BACKEND_IMAGE={IMAGES['backend']}", self.env.read_text())
+        self.assertFalse((self.state / "pending.json").exists())
+
+    def test_crashed_candidate_stops_early_and_the_slow_rollback_succeeds(self):
+        with self.assertRaisesRegex(RuntimeError, "Stopped waiting: backend container is restarting"):
+            self.deploy(("crash", 3), ("ready", 10))
+        self.assertEqual(self.host.ups, [IMAGES, PREVIOUS_IMAGES])
+        self.assertEqual(self.host.clock, 6 + 20)  # 3 polls before the crash, then a 20 s rollback start
+        self.assertEqual(self.active(), self.current)
+        self.assertEqual(self.env.read_text(), self.env_text)
+        self.assertFalse((self.state / "pending.json").exists())
+        self.assertEqual(json.loads((self.state / "failed.json").read_text())["sha"], CANDIDATE)
+
+    def test_candidate_that_never_becomes_healthy_gives_up_at_the_limit(self):
+        with self.assertRaisesRegex(RuntimeError, "after 120 s"):
+            self.deploy(("never", 0), ("ready", 0))
+        self.assertEqual(self.host.clock, deployment.HEALTH_TIMEOUT)
+        self.assertEqual(self.host.ups, [IMAGES, PREVIOUS_IMAGES])
+        self.assertEqual(self.active(), self.current)
+        self.assertTrue((self.state / "failed.json").exists())
+
+    def test_failed_rollback_keeps_the_journal_and_blocks_the_next_switch(self):
+        with self.assertRaisesRegex(RuntimeError, "Stopped waiting"):
+            self.deploy(("crash", 1), ("crash", 2))
+        self.assertEqual(self.host.clock, 2 + 4)
+        self.assertEqual(json.loads((self.state / "pending.json").read_text())["rollback_images"], PREVIOUS_IMAGES)
+        self.assertFalse((self.state / "failed.json").exists())
+        self.assertEqual(self.active(), self.current)
+        with self.assertRaisesRegex(ValueError, "interrupted switch"):
+            self.deploy(("ready", 0), ("ready", 0))
+
+
+class AppProblemTest(unittest.TestCase):
+    def problem(self, inspect):
+        outputs = iter([b"abc123\n", inspect, b"def456\n", b"running 0 none"])
+        with patch.object(deployment, "run", side_effect=lambda *a, **k: next(outputs)):
+            return deployment.app_problem(("docker", "compose"))
+
+    def test_starting_container_is_not_a_problem(self):
+        self.assertIsNone(self.problem(b"running 0 starting"))
+
+    def test_exited_restarting_restarted_or_unhealthy_container_is_a_problem(self):
+        for inspect in (b"exited 0 none", b"restarting 1 starting", b"running 2 healthy", b"running 0 unhealthy"):
+            with self.subTest(inspect=inspect):
+                self.assertIn("frontend container", self.problem(inspect))
+
+
 class SshReleaseTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

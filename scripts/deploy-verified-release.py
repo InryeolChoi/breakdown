@@ -23,6 +23,9 @@ MANUAL_PATHS = (
     "compose.production.yml", "deploy/Caddyfile", ":(glob)deploy/**/*.sql",
 )
 CONFIG_FILE = Path("/etc/breakground-release.json")
+# The V2 backend needs about 18 s from container start to a ready Spring context (2026-12-12 trial).
+HEALTH_TIMEOUT = 120
+HEALTH_INTERVAL = 2
 STATE_DIR = Path("/var/lib/breakground-release")
 
 
@@ -139,19 +142,42 @@ def running_images(command):
             for service, container in container_ids(command, APPS).items()}
 
 
+def app_problem(command):
+    """Why an app container can no longer come up (it exited, crashed or failed its health check), else None."""
+    for service in APPS:
+        ids = run(*command, "ps", "-a", "-q", service).decode().split()
+        if len(ids) != 1:
+            continue  # Compose may still be replacing the container.
+        status, restarts, health = (run(
+            "docker", "inspect", "--format",
+            "{{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}", ids[0],
+        ).decode().split() + ["", "", ""])[:3]
+        if status in ("exited", "dead", "restarting") or restarts not in ("", "0") or health == "unhealthy":
+            return f"{service} container is {status} (restarts {restarts}, health {health})"
+    return None
+
+
 def switch_images(command, images, expected, protected, origin):
+    """Start the images, then poll until healthy (at most HEALTH_TIMEOUT s); give up early if a container dies."""
     env = {**os.environ, **{f"BREAKGROUND_{service.upper()}_IMAGE": ref for service, ref in images.items()}}
     run(*command, "up", "-d", "--no-deps", "--no-build", "--pull", "never", *APPS, env=env, timeout=60)
-    for _ in range(8):
+    deadline = time.monotonic() + HEALTH_TIMEOUT
+    while True:
         try:
-            fetch(origin, "/minimal")
-            require(isinstance(json.loads(fetch(origin, "/api/rooms")), list), "Invalid room API response")
-            if running_images(command) == expected and container_ids(command, PROTECTED_SERVICES) == protected:
-                return
+            problem = app_problem(command)
+            if problem is None:
+                fetch(origin, "/minimal")
+                require(isinstance(json.loads(fetch(origin, "/api/rooms")), list), "Invalid room API response")
+                if running_images(command) == expected and container_ids(command, PROTECTED_SERVICES) == protected:
+                    return
         except (OSError, ValueError, subprocess.SubprocessError):
-            pass
-        time.sleep(2)
-    raise RuntimeError("Health checks, image IDs or protected services differ from the expected deployment")
+            problem = None
+        if problem:
+            raise RuntimeError(f"Stopped waiting: {problem}")
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Health checks, image IDs or protected services differ from the expected deployment "
+                               f"after {HEALTH_TIMEOUT} s")
+        time.sleep(HEALTH_INTERVAL)
 
 
 def deploy(project, state, origin, sha, images, backup, current):
